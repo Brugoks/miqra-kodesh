@@ -23,11 +23,11 @@ async function cdpCall(ws, method, params = {}) {
 async function processSlug(slug) {
   const res = await fetch(CDP_HTTP + "/json/list");
   let targets = await res.json();
-  let geminiTarget = targets.find(t => t.url && t.url.includes("gemini.google.com"));
+  let geminiTarget = targets.find(t => t.type === "page" && t.url && t.url.includes("gemini.google.com") && !t.url.includes("/glic"));
 
   if (!geminiTarget) {
     console.log("Creating new tab for gemini.google.com/videos...");
-    const newRes = await fetch(CDP_HTTP + "/json/new?https://gemini.google.com/videos");
+    const newRes = await fetch(CDP_HTTP + "/json/new?https://gemini.google.com/videos", { method: "PUT" });
     geminiTarget = await newRes.json();
     await new Promise(r => setTimeout(r, 4000));
   }
@@ -202,12 +202,19 @@ async function processSlug(slug) {
     let pollCount = 0;
 
     // wait at least 8s to avoid previous video detection
+    await cdpCall(ws, "Page.bringToFront");
     await new Promise(r => setTimeout(r, 8000));
 
     while (Date.now() - startTime < 900000) {
+      pollCount++;
       const cur = await cdpCall(ws, "Runtime.evaluate", { expression: "window.location.href", returnByValue: true });
       if (cur.result?.value && convUrl.includes("/app/") && !cur.result.value.includes(convUrl.split("/app/")[1])) {
         console.log(`Tab drifted to ${cur.result.value}, restoring ${convUrl}...`);
+        await cdpCall(ws, "Page.navigate", { url: convUrl });
+        await new Promise(r => setTimeout(r, 4000));
+      } else if (Date.now() - startTime > 75000 && pollCount % 4 === 0) {
+        // Refresh conversation to pull completed server state and prevent background tab freeze
+        await cdpCall(ws, "Page.bringToFront");
         await cdpCall(ws, "Page.navigate", { url: convUrl });
         await new Promise(r => setTimeout(r, 4000));
       }
