@@ -171,6 +171,7 @@ async function prepare(flags) {
       slug: input.slug,
       name: input.name || input.slug,
       prompt: input.prompt.trim(),
+      fallbackPrompt: input.fallbackPrompt?.trim() || null,
       status: 'queued',
       attempts: 0,
       video: null,

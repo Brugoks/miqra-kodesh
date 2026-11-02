@@ -207,14 +207,13 @@ async function processSlug(slug) {
 
     while (Date.now() - startTime < 900000) {
       pollCount++;
+      if (pollCount % 2 === 0) {
+        await cdpCall(ws, "Page.bringToFront");
+      }
+
       const cur = await cdpCall(ws, "Runtime.evaluate", { expression: "window.location.href", returnByValue: true });
       if (cur.result?.value && convUrl.includes("/app/") && !cur.result.value.includes(convUrl.split("/app/")[1])) {
         console.log(`Tab drifted to ${cur.result.value}, restoring ${convUrl}...`);
-        await cdpCall(ws, "Page.navigate", { url: convUrl });
-        await new Promise(r => setTimeout(r, 4000));
-      } else if (Date.now() - startTime > 75000 && pollCount % 4 === 0) {
-        // Refresh conversation to pull completed server state and prevent background tab freeze
-        await cdpCall(ws, "Page.bringToFront");
         await cdpCall(ws, "Page.navigate", { url: convUrl });
         await new Promise(r => setTimeout(r, 4000));
       }
@@ -239,7 +238,7 @@ async function processSlug(slug) {
           const lastResp = responses[responses.length - 1] || "";
           const text = document.body.innerText || "";
           const isQuota = text.includes("out of videos") || text.includes("available again") || respText.includes("out of videos") || respText.includes("available again");
-          const isRefusal = text.includes("can't generate that video") || text.includes("can't make that type of video") || text.includes("video policy guidelines") || lastResp.includes("Something went wrong") || text.includes("Something went wrong");
+          const isRefusal = text.includes("can't generate that video") || text.includes("can't make that type of video") || text.includes("video policy guidelines") || text.includes("You stopped this task") || lastResp.includes("Something went wrong") || text.includes("Something went wrong");
           const isVideoReady = downloadBtns.length > 0 && (videos.length > 0 || respText.includes("Your video is ready") || text.includes("Your video is ready"));
 
           return {
@@ -324,11 +323,12 @@ async function processSlug(slug) {
     return false;
   }
   if (!result.success && !result.isQuota) {
-    console.log("Retrying with clean fallback prompt: Animate this image so it looks good in a loop");
-    promptText = "Animate this image so it looks good in a loop";
-    result = await submitJob(promptText);
+    if (item.fallbackPrompt) {
+      console.log("Retrying with character-specific iconic fallback prompt:", item.fallbackPrompt);
+      result = await submitJob(item.fallbackPrompt);
+    }
     if (!result.success) {
-      execSync(`node /Users/markquiambao/GitHub/miqra-kodesh/scripts/anim-pilot/gemini-app-queue.js reject ${slug} --note "Generation refused with fallback prompt"`, { stdio: "inherit" });
+      execSync(`node /Users/markquiambao/GitHub/miqra-kodesh/scripts/anim-pilot/gemini-app-queue.js reject ${slug} --note "Generation refused or failed"`, { stdio: "inherit" });
     }
   }
 
