@@ -411,10 +411,10 @@ function segmentPlainText(segment) {
     .trim();
 }
 
-function PhantomVerse({ edge, translations }) {
+function ChapterContextVerse({ edge, translations }) {
   const sources = translations.filter((translation) => translation.chapterContext?.[edge]);
   if (sources.length === 0) return null;
-  const label = `Phantom verse ${edge} chapter`;
+  const label = `Chapter Context: ${edge} this chapter`;
   return (
     <aside className="bl-phantom-verse" aria-label={label}>
       <div className="bl-phantom-label">{label}</div>
@@ -3001,7 +3001,7 @@ export default function BibleLookup({ session, pageMode = false }) {
                       </div>
                     ) : (
                       <>
-                        <PhantomVerse edge="before" translations={[activeTranslation]} />
+                        <ChapterContextVerse edge="before" translations={[activeTranslation]} />
                         <PassageText
                           content={activeTranslation.content}
                           wordMap={wordMap}
@@ -3023,7 +3023,7 @@ export default function BibleLookup({ session, pageMode = false }) {
                           onToggleHighlight={handleToggleHighlight}
                           onOpenNote={openNoteEditor}
                         />
-                        <PhantomVerse edge="after" translations={[activeTranslation]} />
+                        <ChapterContextVerse edge="after" translations={[activeTranslation]} />
                       </>
                     )}
                   </div>
@@ -3032,7 +3032,7 @@ export default function BibleLookup({ session, pageMode = false }) {
 
               {viewMode === 'compare' && (
                 <div className="bl-compare">
-                  <PhantomVerse edge="before" translations={compareTranslations} />
+                  <ChapterContextVerse edge="before" translations={compareTranslations} />
                   {compareRows.map((row) => {
                     const label = row.verse == null
                       ? null
@@ -3102,7 +3102,7 @@ export default function BibleLookup({ session, pageMode = false }) {
                       </div>
                     );
                   })}
-                  <PhantomVerse edge="after" translations={compareTranslations} />
+                  <ChapterContextVerse edge="after" translations={compareTranslations} />
                   {compareRows.length === 0 && (
                     <div className="bl-col-loading">
                       {compareTranslations.some((t) => t.status === 'loading' || t.status === 'idle') ? (
