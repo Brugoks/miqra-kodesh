@@ -15,16 +15,19 @@ function contextSources(passageIds) {
 }
 
 // Keep optional context separate from the requested passage and use the
-// translation's own final verse number rather than assuming English versification.
+// translation's own verse numbering rather than assuming English versification.
+// Load each neighboring chapter once so expanding either side is instant.
 export async function loadChapterContext(passageIds, fetchPassage) {
   const results = await Promise.all(contextSources(passageIds).map(async ({ edge, code, chapter }) => {
     const chapterId = `${code}.${chapter}`;
     try {
-      const content = await fetchPassage(edge === 'before' ? chapterId : `${chapterId}.1`, chapter);
+      const content = await fetchPassage(chapterId, chapter);
       const verses = splitContentVerses(content, chapter)
         .filter((verse) => verse.chapter === chapter && verse.verse != null && verse.text);
-      const verse = edge === 'before' ? verses.at(-1) : verses.find((entry) => entry.verse === 1);
-      return verse ? [edge, { ref: passageIdToDisplay(`${chapterId}.${verse.verse}`), text: verse.text }] : null;
+      return verses.length ? [edge, verses.map((verse) => ({
+        ref: passageIdToDisplay(`${chapterId}.${verse.verse}`),
+        text: verse.text,
+      }))] : null;
     } catch {
       return null;
     }

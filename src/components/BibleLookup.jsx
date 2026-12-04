@@ -411,26 +411,44 @@ function segmentPlainText(segment) {
     .trim();
 }
 
-function ChapterContextVerse({ edge, translations }) {
-  const sources = translations.filter((translation) => translation.chapterContext?.[edge]);
+function ChapterContext({ edge, translations, limit, onChangeLimit }) {
+  const sources = translations.filter((translation) => translation.chapterContext?.[edge]?.length);
   if (sources.length === 0) return null;
   const label = `Chapter Context: ${edge} this chapter`;
+  const remaining = Math.max(...sources.map((translation) => translation.chapterContext[edge].length)) - limit;
+  const step = Math.min(remaining, 5);
+  const controls = (step > 0 || limit > 1) && (
+    <div className="bl-chapter-context-controls">
+      {step > 0 && (
+        <button type="button" onClick={() => onChangeLimit(edge, limit + step)}>Show {step} more</button>
+      )}
+      {limit > 1 && (
+        <button type="button" onClick={() => onChangeLimit(edge, 1)}>Show less</button>
+      )}
+    </div>
+  );
   return (
-    <aside className="bl-phantom-verse" aria-label={label}>
-      <div className="bl-phantom-label">{label}</div>
+    <aside className="bl-chapter-context" aria-label={label}>
+      <div className="bl-chapter-context-label">{label}</div>
+      {edge === 'before' && controls}
       <div className="bl-compare-cells">
         {sources.map((translation) => {
-          const verse = translation.chapterContext[edge];
+          const verses = translation.chapterContext[edge];
+          const visible = edge === 'before' ? verses.slice(-limit) : verses.slice(0, limit);
           return (
             <div key={translation.id}>
-              <div className="bl-phantom-ref">
-                {verse.ref}{translations.length > 1 && ` · ${translation.label}`}
-              </div>
-              <p dir={translation.id === SEFARIA_HEBREW_ID ? 'rtl' : undefined}>{verse.text}</p>
+              {translations.length > 1 && <div className="bl-chapter-context-ref">{translation.label}</div>}
+              {visible.map((verse) => (
+                <div className="bl-chapter-context-verse" key={verse.ref}>
+                  <div className="bl-chapter-context-ref">{verse.ref}</div>
+                  <p dir={translation.id === SEFARIA_HEBREW_ID ? 'rtl' : undefined}>{verse.text}</p>
+                </div>
+              ))}
             </div>
           );
         })}
       </div>
+      {edge === 'after' && controls}
     </aside>
   );
 }
@@ -618,6 +636,18 @@ export default function BibleLookup({ session, pageMode = false }) {
   // { ref, passageIds, runId, byId: { [translationId]: { status, content } } }
   // status: 'idle' (not requested) | 'loading' | 'loaded' | 'error'
   const [results, setResults] = useState(null);
+  const [chapterContextLimits, setChapterContextLimits] = useState({});
+  const contextLimit = (edge) => chapterContextLimits.runId === results?.runId
+    ? chapterContextLimits[edge] ?? 1
+    : 1;
+  const changeContextLimit = (edge, limit) => {
+    const runId = results?.runId;
+    setChapterContextLimits((current) => ({
+      ...(current.runId === runId ? current : {}),
+      runId,
+      [edge]: limit,
+    }));
+  };
   // When the reader is opened from a list of sibling references (e.g. a meeting's
   // Focus Passages), this holds { refs: string[], index } so the user can cycle
   // prev/next through the whole list. Any plain lookup clears it back to null.
@@ -3001,7 +3031,7 @@ export default function BibleLookup({ session, pageMode = false }) {
                       </div>
                     ) : (
                       <>
-                        <ChapterContextVerse edge="before" translations={[activeTranslation]} />
+                        <ChapterContext edge="before" translations={[activeTranslation]} limit={contextLimit('before')} onChangeLimit={changeContextLimit} />
                         <PassageText
                           content={activeTranslation.content}
                           wordMap={wordMap}
@@ -3023,7 +3053,7 @@ export default function BibleLookup({ session, pageMode = false }) {
                           onToggleHighlight={handleToggleHighlight}
                           onOpenNote={openNoteEditor}
                         />
-                        <ChapterContextVerse edge="after" translations={[activeTranslation]} />
+                        <ChapterContext edge="after" translations={[activeTranslation]} limit={contextLimit('after')} onChangeLimit={changeContextLimit} />
                       </>
                     )}
                   </div>
@@ -3032,7 +3062,7 @@ export default function BibleLookup({ session, pageMode = false }) {
 
               {viewMode === 'compare' && (
                 <div className="bl-compare">
-                  <ChapterContextVerse edge="before" translations={compareTranslations} />
+                  <ChapterContext edge="before" translations={compareTranslations} limit={contextLimit('before')} onChangeLimit={changeContextLimit} />
                   {compareRows.map((row) => {
                     const label = row.verse == null
                       ? null
@@ -3102,7 +3132,7 @@ export default function BibleLookup({ session, pageMode = false }) {
                       </div>
                     );
                   })}
-                  <ChapterContextVerse edge="after" translations={compareTranslations} />
+                  <ChapterContext edge="after" translations={compareTranslations} limit={contextLimit('after')} onChangeLimit={changeContextLimit} />
                   {compareRows.length === 0 && (
                     <div className="bl-col-loading">
                       {compareTranslations.some((t) => t.status === 'loading' || t.status === 'idle') ? (

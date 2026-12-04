@@ -178,7 +178,7 @@ describe('BibleLookup — Bible navigation menu', () => {
     const passageCall = mockInvoke.mock.calls.find(([fn]) => fn === 'bible-proxy');
     expect(passageCall[1].body.passageId).toBe('JHN.3.16');
     expect(mockInvoke.mock.calls.filter(([name]) => name === 'bible-proxy')).toHaveLength(1);
-    expect(screen.queryByRole('complementary', { name: /phantom verse/i })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: /chapter context/i })).toBeNull();
     expect(container.querySelector('[data-focus-verse="true"]')).toBeNull();
   });
 
@@ -186,9 +186,10 @@ describe('BibleLookup — Bible navigation menu', () => {
     mockInvoke.mockImplementation(async (name, options) => {
       const id = name === 'bible-proxy' ? options.body.passageId : null;
       const content = {
-        'JHN.2': '[24] Earlier context. [25] Last verse of John 2.',
+        'JHN.2': Array.from({ length: 25 }, (_, i) => `[${i + 1}] Earlier verse ${i + 1}.`).join(' '),
         'JHN.3': JOHN_3,
-        'JHN.4.1': '[1] First verse of John 4.',
+        'JHN.4': Array.from({ length: 8 }, (_, i) => `[${i + 1}] Later verse ${i + 1}.`).join(' '),
+        'JHN.5': '[1] A different chapter. [2] More of a different chapter.',
       }[id];
       return { data: content ? { data: { content } } : null, error: null };
     });
@@ -197,25 +198,51 @@ describe('BibleLookup — Bible navigation menu', () => {
     await openPanel(user);
     await user.type(screen.getByPlaceholderText(/John 3:16/), 'John 3{Enter}');
 
-    const before = await screen.findByRole('complementary', { name: 'Phantom verse before chapter' });
-    const after = await screen.findByRole('complementary', { name: 'Phantom verse after chapter' });
+    const before = await screen.findByRole('complementary', { name: 'Chapter Context: before this chapter' });
+    const after = await screen.findByRole('complementary', { name: 'Chapter Context: after this chapter' });
     expect(before).toHaveTextContent('John 2:25');
-    expect(before).toHaveTextContent('Last verse of John 2.');
-    expect(before).not.toHaveTextContent('Earlier context.');
+    expect(before).toHaveTextContent('Earlier verse 25.');
+    expect(before).not.toHaveTextContent('Earlier verse 24.');
     expect(after).toHaveTextContent('John 4:1');
     const verses = container.querySelectorAll('[data-verse]');
     expect(verses).toHaveLength(4);
     expect(before.compareDocumentPosition(verses[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(verses[3].compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
+    const originalRequests = mockInvoke.mock.calls.filter(([fn]) => fn === 'bible-proxy').length;
+    await user.click(within(before).getByRole('button', { name: 'Show 5 more' }));
+    expect(within(before).getAllByText(/^John 2:/).map((node) => node.textContent))
+      .toEqual(['John 2:20', 'John 2:21', 'John 2:22', 'John 2:23', 'John 2:24', 'John 2:25']);
+    expect(within(after).getAllByText(/^John 4:/)).toHaveLength(1);
+    await user.click(within(after).getByRole('button', { name: 'Show 5 more' }));
+    expect(within(after).getAllByText(/^John 4:/)).toHaveLength(6);
+    await user.click(within(after).getByRole('button', { name: 'Show 2 more' }));
+    expect(within(after).getAllByText(/^John 4:/)).toHaveLength(8);
+    expect(within(after).queryByRole('button', { name: /more/ })).toBeNull();
+    expect(mockInvoke.mock.calls.filter(([fn]) => fn === 'bible-proxy')).toHaveLength(originalRequests);
+
     await user.click(screen.getByTitle('Copy NASB'));
     const copied = await navigator.clipboard.readText();
     expect(copied).toContain('For God so loved the world.');
-    expect(copied).not.toMatch(/Last verse of John 2|First verse of John 4/);
+    expect(copied).not.toMatch(/Earlier verse 20|Later verse 1/);
 
     await user.click(screen.getByRole('button', { name: 'Compare' }));
     await waitFor(() => {
-      expect(screen.getByRole('complementary', { name: 'Phantom verse before chapter' })).toHaveTextContent('NLT');
+      expect(screen.getByRole('complementary', { name: 'Chapter Context: before this chapter' })).toHaveTextContent('NLT');
+    });
+    const compareBefore = screen.getByRole('complementary', { name: 'Chapter Context: before this chapter' });
+    expect(within(compareBefore).getAllByText('John 2:20')).toHaveLength(2);
+    await user.click(within(compareBefore).getByRole('button', { name: 'Show less' }));
+    expect(within(compareBefore).queryByText('John 2:20')).toBeNull();
+
+    const input = screen.getByPlaceholderText(/John 3:16/);
+    await user.clear(input);
+    await user.type(input, 'John 4{Enter}');
+    await waitFor(() => {
+      const nextBefore = screen.getByRole('complementary', { name: 'Chapter Context: before this chapter' });
+      expect(within(nextBefore).getAllByText(/^John 3:/)).toHaveLength(2);
+      const nextAfter = screen.getByRole('complementary', { name: 'Chapter Context: after this chapter' });
+      expect(within(nextAfter).getAllByText(/^John 5:/)).toHaveLength(2);
     });
   });
 
