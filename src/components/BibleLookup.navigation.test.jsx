@@ -177,7 +177,46 @@ describe('BibleLookup — Bible navigation menu', () => {
     await waitFor(() => expect(mockInvoke).toHaveBeenCalled());
     const passageCall = mockInvoke.mock.calls.find(([fn]) => fn === 'bible-proxy');
     expect(passageCall[1].body.passageId).toBe('JHN.3.16');
+    expect(mockInvoke.mock.calls.filter(([name]) => name === 'bible-proxy')).toHaveLength(1);
+    expect(screen.queryByRole('complementary', { name: /phantom verse/i })).toBeNull();
     expect(container.querySelector('[data-focus-verse="true"]')).toBeNull();
+  });
+
+  it('places labeled adjacent verses around a typed chapter without changing copied text', async () => {
+    mockInvoke.mockImplementation(async (name, options) => {
+      const id = name === 'bible-proxy' ? options.body.passageId : null;
+      const content = {
+        'JHN.2': '[24] Earlier context. [25] Last verse of John 2.',
+        'JHN.3': JOHN_3,
+        'JHN.4.1': '[1] First verse of John 4.',
+      }[id];
+      return { data: content ? { data: { content } } : null, error: null };
+    });
+    const user = userEvent.setup();
+    const { container } = renderPanel();
+    await openPanel(user);
+    await user.type(screen.getByPlaceholderText(/John 3:16/), 'John 3{Enter}');
+
+    const before = await screen.findByRole('complementary', { name: 'Phantom verse before chapter' });
+    const after = await screen.findByRole('complementary', { name: 'Phantom verse after chapter' });
+    expect(before).toHaveTextContent('John 2:25');
+    expect(before).toHaveTextContent('Last verse of John 2.');
+    expect(before).not.toHaveTextContent('Earlier context.');
+    expect(after).toHaveTextContent('John 4:1');
+    const verses = container.querySelectorAll('[data-verse]');
+    expect(verses).toHaveLength(4);
+    expect(before.compareDocumentPosition(verses[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(verses[3].compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.click(screen.getByTitle('Copy NASB'));
+    const copied = await navigator.clipboard.readText();
+    expect(copied).toContain('For God so loved the world.');
+    expect(copied).not.toMatch(/Last verse of John 2|First verse of John 4/);
+
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    await waitFor(() => {
+      expect(screen.getByRole('complementary', { name: 'Phantom verse before chapter' })).toHaveTextContent('NLT');
+    });
   });
 
   it('expands a typed verse to its whole chapter in one tap, focusing that verse', async () => {

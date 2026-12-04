@@ -4,6 +4,7 @@ import { BookOpen, X, Search, Loader2, Copy, Check, Languages, ChevronDown, Chev
 import './BibleLookup.css';
 import { hasSupabaseConfig, supabase } from '../lib/supabaseClient';
 import { refToPassageIds, refToPassageId, getTestament, expandPassageIdVerses, passageIdToDisplay, splitContentVerses, CODE_TO_NAME, BOOK_CHAPTERS, stepChapter } from '../lib/scripture';
+import { loadChapterContext } from '../lib/chapterContext';
 import { fetchHelloaoPassage, fetchTyndaleNotes } from '../lib/helloao';
 import { HIGHLIGHT_COLORS, DEFAULT_HIGHLIGHT_COLOR, verseIdToDisplay } from '../lib/highlights';
 import { useVerseHighlights } from './bible/useVerseHighlights';
@@ -408,6 +409,30 @@ function segmentPlainText(segment) {
     .join('')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function PhantomVerse({ edge, translations }) {
+  const sources = translations.filter((translation) => translation.chapterContext?.[edge]);
+  if (sources.length === 0) return null;
+  const label = `Phantom verse ${edge} chapter`;
+  return (
+    <aside className="bl-phantom-verse" aria-label={label}>
+      <div className="bl-phantom-label">{label}</div>
+      <div className="bl-compare-cells">
+        {sources.map((translation) => {
+          const verse = translation.chapterContext[edge];
+          return (
+            <div key={translation.id}>
+              <div className="bl-phantom-ref">
+                {verse.ref}{translations.length > 1 && ` · ${translation.label}`}
+              </div>
+              <p dir={translation.id === SEFARIA_HEBREW_ID ? 'rtl' : undefined}>{verse.text}</p>
+            </div>
+          );
+        })}
+      </div>
+    </aside>
+  );
 }
 
 function PassageText({ content, wordMap, testament, selectedWord, onWordClick, onVerseClick, baseRef, entityIndex, onEntityClick, onAmbiguousClick, onDefineWord, focusVerse = null, chapterOfFocus = null, highlightMode = false, highlights = null, highlightBook = null, implicitChapter = null, onToggleHighlight = null, onOpenNote = null }) {
@@ -988,21 +1013,29 @@ export default function BibleLookup({ session, pageMode = false }) {
     // Verse markers are chapter-implicit ("[16]") for the lookup's first
     // chapter, explicit ("[3:16]") otherwise — same convention as bible-proxy.
     const implicitChapter = Number(passageIds[0]?.split('.')[1]);
+    const fetchPassage = async (passageId, markerChapter = implicitChapter) => {
+      if (translationId === SEFARIA_HEBREW_ID) {
+        return fetchSefariaPassage(passageId, markerChapter);
+      }
+      if (translationId.startsWith('helloao:')) {
+        return fetchHelloaoPassage(translationId.slice('helloao:'.length), passageId, markerChapter);
+      }
+      const { data, error } = await supabase.functions.invoke('bible-proxy', {
+        body: { bibleId: translationId, passageId },
+      });
+      if (error || !data?.data?.content) throw new Error(error?.message || 'No content');
+      return data.data.content;
+    };
     try {
-      const passages = await Promise.all(passageIds.map(async (passageId) => {
-        if (translationId === SEFARIA_HEBREW_ID) {
-          return fetchSefariaPassage(passageId, implicitChapter);
-        }
-        if (translationId.startsWith('helloao:')) {
-          return fetchHelloaoPassage(translationId.slice('helloao:'.length), passageId, implicitChapter);
-        }
-        const { data, error } = await supabase.functions.invoke('bible-proxy', {
-          body: { bibleId: translationId, passageId },
-        });
-        if (error || !data?.data?.content) throw new Error(error?.message || 'No content');
-        return data.data.content;
-      }));
-      setTranslationState({ status: 'loaded', content: passages.join('\n\n') });
+      const passages = await Promise.all(passageIds.map((passageId) => fetchPassage(passageId)));
+      const content = passages.join('\n\n');
+      setTranslationState({ status: 'loaded', content });
+      // The chapter can render before its optional neighbors. The existing
+      // run guard also prevents context from a superseded search showing up.
+      const chapterContext = await loadChapterContext(passageIds, fetchPassage);
+      if (Object.keys(chapterContext).length) {
+        setTranslationState({ status: 'loaded', content, chapterContext });
+      }
     } catch {
       setTranslationState({ status: 'error', content: null });
     }
@@ -2967,27 +3000,31 @@ export default function BibleLookup({ session, pageMode = false }) {
                         <span>Loading {activeTranslation.label}…</span>
                       </div>
                     ) : (
-                      <PassageText
-                        content={activeTranslation.content}
-                        wordMap={wordMap}
-                        testament={testament}
-                        selectedWord={wordStudy?.word}
-                        onWordClick={handleWordClick}
-                        onVerseClick={isConfigured ? (verseRef, verseText) => openCommentary(verseRef, verseText, activeTranslation.id, activeTranslation.label) : null}
-                        baseRef={results.ref}
-                        entityIndex={wikiIndex}
-                        onEntityClick={(entity) => { setWordChoice(null); setEntityPeek(entity); }}
-                        onAmbiguousClick={handleAmbiguousClick}
-                        onDefineWord={isEnglishTranslation(activeTranslation.id) ? handleDefineWord : null}
-                        focusVerse={focusVerse}
-                        chapterOfFocus={navSel?.chapter ?? null}
-                        highlightMode={highlightMode}
-                        highlights={highlights}
-                        highlightBook={highlightBook}
-                        implicitChapter={implicitChapter}
-                        onToggleHighlight={handleToggleHighlight}
-                        onOpenNote={openNoteEditor}
-                      />
+                      <>
+                        <PhantomVerse edge="before" translations={[activeTranslation]} />
+                        <PassageText
+                          content={activeTranslation.content}
+                          wordMap={wordMap}
+                          testament={testament}
+                          selectedWord={wordStudy?.word}
+                          onWordClick={handleWordClick}
+                          onVerseClick={isConfigured ? (verseRef, verseText) => openCommentary(verseRef, verseText, activeTranslation.id, activeTranslation.label) : null}
+                          baseRef={results.ref}
+                          entityIndex={wikiIndex}
+                          onEntityClick={(entity) => { setWordChoice(null); setEntityPeek(entity); }}
+                          onAmbiguousClick={handleAmbiguousClick}
+                          onDefineWord={isEnglishTranslation(activeTranslation.id) ? handleDefineWord : null}
+                          focusVerse={focusVerse}
+                          chapterOfFocus={navSel?.chapter ?? null}
+                          highlightMode={highlightMode}
+                          highlights={highlights}
+                          highlightBook={highlightBook}
+                          implicitChapter={implicitChapter}
+                          onToggleHighlight={handleToggleHighlight}
+                          onOpenNote={openNoteEditor}
+                        />
+                        <PhantomVerse edge="after" translations={[activeTranslation]} />
+                      </>
                     )}
                   </div>
                 </div>
@@ -2995,6 +3032,7 @@ export default function BibleLookup({ session, pageMode = false }) {
 
               {viewMode === 'compare' && (
                 <div className="bl-compare">
+                  <PhantomVerse edge="before" translations={compareTranslations} />
                   {compareRows.map((row) => {
                     const label = row.verse == null
                       ? null
@@ -3064,6 +3102,7 @@ export default function BibleLookup({ session, pageMode = false }) {
                       </div>
                     );
                   })}
+                  <PhantomVerse edge="after" translations={compareTranslations} />
                   {compareRows.length === 0 && (
                     <div className="bl-col-loading">
                       {compareTranslations.some((t) => t.status === 'loading' || t.status === 'idle') ? (
