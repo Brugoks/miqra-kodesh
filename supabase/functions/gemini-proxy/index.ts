@@ -1,10 +1,9 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { generateContent, textModelName } from '../_shared/qwen.ts';
 import { getCachedAiResponse, putCachedAiResponse } from '../_shared/aiCache.ts';
 
-const GEMINI_MODEL = 'gemini-2.5-flash-lite';
-const GEMINI_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const env = (key: string) => Deno.env.get(key);
 const PROMPT_VERSION = 'scripture-insights-v2';
 const CONFIDENCE_LEVELS = new Set(['high', 'medium', 'low']);
 
@@ -392,14 +391,10 @@ function normalizeInsights(value: InsightsResponse, sources: SourceMaterial[]): 
 }
 
 async function callGemini(
-  apiKey: string,
   prompt: string,
   schema: Record<string, unknown>,
 ) {
-  const response = await fetch(GEMINI_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
+  const { res: response, provider, model } = await generateContent({
       systemInstruction: {
         parts: [{
           text: 'You are a careful Bible-study assistant. Accuracy, source fidelity, humility about uncertainty, and clear separation of observation from interpretation are more important than sounding confident.',
@@ -412,8 +407,7 @@ async function callGemini(
         responseMimeType: 'application/json',
         responseSchema: schema,
       },
-    }),
-  });
+  }, { env });
   const responseText = await response.text();
   let data: any = null;
   try {
@@ -421,12 +415,14 @@ async function callGemini(
   } catch {
     // The caller converts malformed provider responses into a safe failure.
   }
-  return { response, data };
+  return { response, data, provider, model };
 }
 
 async function recordGeminiUsage({
   data,
   response,
+  provider,
+  model,
   feature,
   reference,
   userId,
@@ -436,6 +432,8 @@ async function recordGeminiUsage({
 }: {
   data: any;
   response: Response;
+  provider: string;
+  model: string;
   feature: string;
   reference: string;
   userId?: string | null;
@@ -445,7 +443,7 @@ async function recordGeminiUsage({
 }) {
   const promptTokens = Number(data?.usageMetadata?.promptTokenCount);
   await recordUsageEvent({
-    provider: 'gemini',
+    provider,
     feature,
     status: response.status,
     units: Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 1,
@@ -453,7 +451,7 @@ async function recordGeminiUsage({
     userId: userId ?? null,
     metadata: {
       reference,
-      model: GEMINI_MODEL,
+      model,
       promptVersion: PROMPT_VERSION,
       sourceIds,
       attempt,
@@ -475,9 +473,6 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: 'reference and passageText are required' }, 400);
     }
 
-    const apiKey = Deno.env.get('GEMINI_API_KEY');
-    if (!apiKey) return jsonResponse({ error: 'GEMINI_API_KEY not configured' }, 503);
-
     const sources = getSourceMaterials(reference, passageText);
     const isQuestions = task === 'questions';
     const feature = isQuestions ? 'discussion-questions' : 'scripture-insights';
@@ -485,7 +480,7 @@ Deno.serve(async (request) => {
     // Same passage → same answer for everyone: serve from the shared cache
     // before spending Gemini quota. Model + prompt version in the key means
     // prompt upgrades invalidate old entries automatically.
-    const cacheKey = `${feature}::${PROMPT_VERSION}::${GEMINI_MODEL}::${reference.trim().toLowerCase()}`;
+    const cacheKey = `${feature}::${PROMPT_VERSION}::${textModelName(env)}::${reference.trim().toLowerCase()}`;
     const cachedBody = await getCachedAiResponse<Record<string, unknown>>(cacheKey);
     if (cachedBody) return jsonResponse({ ...cachedBody, cached: true });
 
@@ -495,14 +490,15 @@ Deno.serve(async (request) => {
       const prompt = isQuestions
         ? buildQuestionsPrompt(reference, passageText)
         : buildInsightsPrompt(reference, sources, validationErrors.join('\n'));
-      const { response, data } = await callGemini(
-        apiKey,
+      const { response, data, provider, model } = await callGemini(
         prompt,
         isQuestions ? QUESTIONS_SCHEMA : INSIGHTS_SCHEMA,
       );
       await recordGeminiUsage({
         data,
         response,
+        provider,
+        model,
         feature,
         reference,
         userId,
@@ -513,7 +509,7 @@ Deno.serve(async (request) => {
 
       if (!response.ok) {
         if ([502, 503, 504].includes(response.status) && attempt === 1 && !isQuestions) {
-          validationErrors = [`Gemini was temporarily unavailable with status ${response.status}`];
+          validationErrors = [`The AI service was temporarily unavailable with status ${response.status}`];
           await new Promise((resolve) => setTimeout(resolve, 500));
           continue;
         }
@@ -523,8 +519,8 @@ Deno.serve(async (request) => {
         const retryAfterSeconds = retryDelay ? Number.parseInt(retryDelay, 10) : null;
         return jsonResponse({
           error: response.status === 429
-            ? 'Gemini is temporarily rate limited. Please try again shortly.'
-            : `Gemini request failed with status ${response.status}.`,
+            ? 'The AI service is temporarily rate limited. Please try again shortly.'
+            : `AI request failed with status ${response.status}.`,
           retryAfterSeconds,
           detail: data?.error?.message,
         }, response.status);

@@ -1,10 +1,9 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { generateContent, textModelName } from '../_shared/qwen.ts';
 import { getCachedAiResponse, putCachedAiResponse } from '../_shared/aiCache.ts';
 
-const GEMINI_MODEL = 'gemini-2.5-flash-lite';
-const GEMINI_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const env = (key: string) => Deno.env.get(key);
 const PROMPT_VERSION = 'verse-commentary-v1';
 
 type CommentaryRequest = {
@@ -28,13 +27,10 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: 'verseRef and passageText are required' }, 400);
     }
 
-    const apiKey = Deno.env.get('GEMINI_API_KEY');
-    if (!apiKey) return jsonResponse({ error: 'GEMINI_API_KEY not configured' }, 503);
-
     // Same verse + translation â†’ same commentary for everyone: serve from
     // the shared cache before spending Gemini quota.
     const cacheKey = [
-      'commentary', PROMPT_VERSION, GEMINI_MODEL,
+      'commentary', PROMPT_VERSION, textModelName(env),
       (translation || '').trim().toLowerCase(),
       verseRef.trim().toLowerCase(),
       (focusVerse || '').trim().toLowerCase(),
@@ -62,14 +58,10 @@ Please provide three short sections:
 
 Keep your tone warm and devotional. Use the section headings above. Be concise â€” aim for 3â€“5 sentences per section.`;
 
-    const res = await fetch(GEMINI_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.65, maxOutputTokens: 1024 },
-      }),
-    });
+    const { res, provider, model } = await generateContent({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.65, maxOutputTokens: 1024 },
+    }, { env });
 
     const responseText = await res.text();
     let data: any = null;
@@ -81,7 +73,7 @@ Keep your tone warm and devotional. Use the section headings above. Be concise â
 
     const promptTokens = Number(data?.usageMetadata?.promptTokenCount);
     await recordUsageEvent({
-      provider: 'gemini',
+      provider,
       feature: 'verse-commentary',
       status: res.status,
       units: Number.isFinite(promptTokens) && promptTokens > 0 ? promptTokens : 1,
@@ -91,7 +83,7 @@ Keep your tone warm and devotional. Use the section headings above. Be concise â
         verseRef,
         focusVerse: focusVerse ?? null,
         translation,
-        model: GEMINI_MODEL,
+        model,
         inputTokens: Number.isFinite(promptTokens) ? promptTokens : null,
         outputTokens: data?.usageMetadata?.candidatesTokenCount ?? null,
         totalTokens: data?.usageMetadata?.totalTokenCount ?? null,
@@ -107,7 +99,7 @@ Keep your tone warm and devotional. Use the section headings above. Be concise â
         ? 'The AI is receiving requests too quickly right now. Please wait a few seconds before trying again.'
         : [500, 502, 503, 504].includes(res.status)
           ? 'The AI service is briefly unavailable. Please try again in a moment.'
-          : `Gemini responded with ${res.status}`;
+          : `The AI service responded with ${res.status}`;
       return jsonResponse(
         { error: friendly, retryAfterSeconds, detail: data?.error?.message ?? responseText },
         res.status,
@@ -115,7 +107,7 @@ Keep your tone warm and devotional. Use the section headings above. Be concise â
     }
 
     const commentary = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!commentary) return jsonResponse({ error: 'No content returned from Gemini' }, 500);
+    if (!commentary) return jsonResponse({ error: 'No content returned from the AI service' }, 500);
 
     await putCachedAiResponse(cacheKey, { commentary });
     return jsonResponse({ commentary });

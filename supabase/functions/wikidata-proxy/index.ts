@@ -1,5 +1,6 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { firstArray, generateContent, qwenConfigured } from '../_shared/qwen.ts';
 
 type WikidataRequest = {
   reference: string;
@@ -40,9 +41,7 @@ type ResearchLink = {
   note: string;
 };
 
-const GEMINI_MODEL = 'gemini-2.5-flash-lite';
-const GEMINI_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const env = (key: string) => Deno.env.get(key);
 
 const API_USER_AGENT = Deno.env.get('WIKIDATA_USER_AGENT') ||
   'MiqraKodeshScriptureLookup/0.1 (https://miqra-kodesh.app)';
@@ -148,12 +147,11 @@ function stripVerseMarkers(text: string) {
   return text.replace(/\[[\d:]+]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-// ── Gemini-powered entity extraction ──────────────────────────────────────────
+// ── AI entity extraction (Qwen, Gemini fallback) ──────────────────────────────────────────
 
-async function extractEntitiesWithGemini(
+async function extractEntitiesWithAi(
   reference: string,
   passageText: string,
-  apiKey: string,
 ): Promise<ExtractedEntity[]> {
   const clean = stripVerseMarkers(passageText);
   const book = getBookName(reference);
@@ -182,26 +180,23 @@ For each entity return exactly:
 
 Return valid JSON array only. No markdown, no explanation. Maximum 8 entities.`;
 
-  const res = await fetch(GEMINI_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 512,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+  const { res } = await generateContent({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.1,
+      maxOutputTokens: 512,
+      responseMimeType: 'application/json',
+    },
+  }, { env });
 
   if (!res.ok) return [];
 
   const data = await res.json();
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
   try {
-    const parsed = JSON.parse(text);
-    if (!Array.isArray(parsed)) return [];
+    // JSON mode on Qwen returns an object, so the array may arrive wrapped.
+    const parsed = firstArray(JSON.parse(text));
+    if (!parsed) return [];
     return parsed
       .filter((e: unknown) => e && typeof e === 'object' && 'searchQuery' in (e as object))
       .slice(0, 8) as ExtractedEntity[];
@@ -435,12 +430,12 @@ Deno.serve(async (request) => {
     const { reference, passageText = '', userId, organizationId } = (await request.json()) as WikidataRequest;
     if (!reference) return jsonResponse({ error: 'reference is required' }, 400);
 
-    const apiKey = Deno.env.get('GEMINI_API_KEY');
+    const aiConfigured = qwenConfigured(env) || Boolean(Deno.env.get('GEMINI_API_KEY'));
     let candidates: ExtractedEntity[];
     let usedGemini = false;
 
-    if (apiKey && passageText.length > 10) {
-      candidates = await extractEntitiesWithGemini(reference, passageText, apiKey);
+    if (aiConfigured && passageText.length > 10) {
+      candidates = await extractEntitiesWithAi(reference, passageText);
       usedGemini = candidates.length > 0;
     }
 
@@ -463,7 +458,7 @@ Deno.serve(async (request) => {
       .slice(0, 8);
 
     await recordUsageEvent({
-      provider: usedGemini ? 'gemini+wikidata' : 'wikidata',
+      provider: usedGemini ? 'ai+wikidata' : 'wikidata',
       feature: 'scripture-context',
       status: 200,
       units: candidates.length || 1,

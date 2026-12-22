@@ -45,13 +45,13 @@ describe('model picker in Living Canvas', () => {
     }
   });
 
-  it('lets a developer pick from both providers, groups them, and sends the pick with the pull', async () => {
+  it('lets a developer pick from every provider, groups them, and sends the pick with the pull', async () => {
     mount('developer'); await capture();
     const select = screen.getByLabelText(/AI model/);
     expect(select).toHaveValue('');
     expect(within(select).getByRole('option', { name: 'Server default' })).toBeInTheDocument();
     const groups = within(select).getAllByRole('group').map((group) => group.getAttribute('label'));
-    expect(groups).toEqual(['SiliconFlow · Chinese models', 'OpenRouter · Frontier models']);
+    expect(groups).toEqual(['Qwen Cloud · Alibaba Model Studio', 'SiliconFlow · Chinese models', 'OpenRouter · Frontier models']);
     expect(within(select).getByRole('option', { name: 'Kimi K3' })).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: 'GLM 5.3 · thinks first' })).toBeInTheDocument();
     for (const name of ['GPT-6.1 Sol', 'Claude Sonnet 5.5', 'Gemini 4 Argon']) expect(within(select).getByRole('option', { name })).toBeInTheDocument();

@@ -141,6 +141,14 @@ const API_PROVIDERS = [
     description: 'Free tier: 15 RPM, 250K input TPM, and 1,000 RPD. Quotas apply per Google Cloud project and may vary; AI Studio is authoritative.',
   },
   {
+    key: 'qwen',
+    name: 'Qwen Cloud',
+    limitLabel: 'Alibaba Model Studio (international), pay-as-you-go',
+    period: 'today',
+    limit: null,
+    description: 'Default text model for Scripture insights, commentary, discipleship guides, Q&A passages, Scripture context, Berean review, chat summaries and Living Canvas. Gemini answers only when Qwen fails. Spend and quotas are in the Model Studio console.',
+  },
+  {
     key: 'openrouter',
     name: 'OpenRouter',
     limitLabel: 'Free model guard: 20 RPM, 1,000 requests / day after $10+ credits',

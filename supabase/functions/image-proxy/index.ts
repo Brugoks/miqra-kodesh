@@ -1,5 +1,12 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { Image } from 'https://deno.land/x/imagescript@1.3.0/mod.ts';
+import { qwenConfigured, qwenImageRequest, qwenImageUrl } from '../_shared/qwen.ts';
+
+// In-app images (Scripture image, Q&A and journal art, the Home daily image)
+// send a `purpose` and are drawn by Qwen first, falling back to the chain
+// below. Requests without one — the wiki's, and older cached clients — keep
+// the Cloudflare-first chain exactly as it was.
 
 // Cloudflare Workers AI — FLUX.1 [schnell]: fast, high-quality text-to-image.
 // Returns JSON { result: { image: "<base64 jpeg>" } }.
@@ -17,6 +24,8 @@ type ImageProxyRequest = {
   resolution?: string;
   aspectRatio?: string;
   outputFormat?: 'jpeg' | 'png' | 'webp';
+  /** Set by in-app callers; routes the request to Qwen first. */
+  purpose?: string;
   userId?: string | null;
   organizationId?: string | null;
 };
@@ -76,6 +85,59 @@ function normalizeMimeImageDataUrl(base64: string, mimeType?: string | null) {
     ? mimeType
     : 'image/png';
   return `data:${safeMimeType};base64,${base64}`;
+}
+
+const env = (key: string) => Deno.env.get(key);
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/**
+ * Qwen returns a ~1.6 MB PNG; callers upload it to storage and the Home page
+ * keeps the day's image in localStorage, so it is re-encoded as a ~280 KB JPEG
+ * (about 60 ms). If that fails the PNG goes out as it came.
+ */
+async function generateWithQwen(body: ImageProxyRequest) {
+  const { url, body: payload } = qwenImageRequest(body.prompt, body.seed, env);
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env('QWEN_API_KEY')!.trim()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const responseText = await res.text();
+  let data: any = null;
+  try { data = JSON.parse(responseText); } catch { /* surfaced below */ }
+
+  await recordUsageEvent({
+    provider: 'qwen',
+    feature: 'text-to-image',
+    status: res.status,
+    units: 1,
+    organizationId: body.organizationId ?? null,
+    userId: body.userId ?? null,
+    metadata: { model: payload.model, purpose: body.purpose, images: data?.usage?.image_count ?? null },
+  });
+
+  const imageUrl = qwenImageUrl(data);
+  if (!res.ok || !imageUrl) {
+    throw new ImageProviderError('qwen', res.ok ? 502 : res.status, `Qwen image error ${res.status}`, data?.message ?? responseText.slice(0, 400));
+  }
+
+  const download = await fetch(imageUrl);
+  if (!download.ok) throw new ImageProviderError('qwen', 502, `Qwen image download failed ${download.status}`);
+  const png = new Uint8Array(await download.arrayBuffer());
+  let image: string;
+  try {
+    const jpeg = await (await Image.decode(png)).encodeJPEG(85);
+    image = normalizeImageDataUrl(bytesToBase64(jpeg), 'jpeg');
+  } catch (err) {
+    console.warn('Qwen image re-encode failed; sending PNG', (err as Error).message);
+    image = normalizeImageDataUrl(bytesToBase64(png), 'png');
+  }
+  return { image, model: payload.model, provider: 'qwen' };
 }
 
 async function generateWithCloudflare(body: ImageProxyRequest) {
@@ -296,6 +358,14 @@ Deno.serve(async (request) => {
 
     if (!prompt || typeof prompt !== 'string') {
       return jsonResponse({ error: 'prompt is required' }, 400);
+    }
+
+    if (body.purpose && qwenConfigured(env)) {
+      try {
+        return jsonResponse(await generateWithQwen(body));
+      } catch (err) {
+        console.warn('Qwen image failed; falling back to Cloudflare', (err as Error).message, (err as ImageProviderError).detail ?? '');
+      }
     }
 
     try {

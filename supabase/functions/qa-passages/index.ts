@@ -4,10 +4,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { generateContent } from '../_shared/qwen.ts';
 
-const GEMINI_MODEL = 'gemini-2.5-flash-lite';
-const GEMINI_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const env = (key: string) => Deno.env.get(key);
 const PROMPT_VERSION = 'qa-passages-v1';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -76,13 +75,7 @@ function buildDraftPrompt(question: { title: string; body: string | null }) {
 }
 
 async function callGemini(prompt: string, schema: Record<string, unknown>, feature: string, request: Request) {
-  const apiKey = Deno.env.get('GEMINI_API_KEY');
-  if (!apiKey) return { error: jsonResponse({ error: 'GEMINI_API_KEY not configured' }, 503) };
-
-  const res = await fetch(GEMINI_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
+  const { res, provider, model } = await generateContent({
       systemInstruction: {
         parts: [{
           text: 'You help church members study Scripture carefully. Be concise, pastoral, and grounded.',
@@ -95,24 +88,23 @@ async function callGemini(prompt: string, schema: Record<string, unknown>, featu
         responseMimeType: 'application/json',
         responseSchema: schema,
       },
-    }),
-  });
+  }, { env });
 
   const data = await res.json();
   await recordUsageEvent({
-    provider: 'gemini',
+    provider,
     feature,
     status: res.status,
     request,
-    metadata: { model: GEMINI_MODEL },
+    metadata: { model },
   });
 
   if (!res.ok) {
     return {
       error: jsonResponse({
         error: res.status === 429
-          ? 'Gemini is temporarily rate limited. Please try again shortly.'
-          : `Gemini request failed with status ${res.status}.`,
+          ? 'The AI service is temporarily rate limited. Please try again shortly.'
+          : `AI request failed with status ${res.status}.`,
         detail: data?.error?.message,
       }, res.status),
     };
@@ -122,7 +114,7 @@ async function callGemini(prompt: string, schema: Record<string, unknown>, featu
   try {
     return { data: JSON.parse(rawText) };
   } catch {
-    return { error: jsonResponse({ error: 'Gemini response was not valid JSON.' }, 502) };
+    return { error: jsonResponse({ error: 'AI response was not valid JSON.' }, 502) };
   }
 }
 

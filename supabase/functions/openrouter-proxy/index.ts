@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { qwenChat, qwenConfigured } from '../_shared/qwen.ts';
 
 type OpenRouterRequest = {
   prompt?: string;
@@ -26,6 +27,15 @@ function isFreeModel(model: string) {
   return model === 'openrouter/free' || model.endsWith(':free');
 }
 
+/**
+ * A configured model that names a Qwen model (e.g. `qwen-flash`, `qwen3.6-plus`)
+ * goes to DashScope instead of OpenRouter. That is how the DevTools "AI model"
+ * setting — the `openrouter_model` row — switches AskAi onto Qwen.
+ */
+function isQwenModel(model: string) {
+  return /^qwen/i.test(model);
+}
+
 function clampNumber(value: unknown, fallback: number, min: number, max: number) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -38,8 +48,8 @@ Deno.serve(async (request) => {
 
   try {
     const body = (await request.json()) as OpenRouterRequest;
+    const env = (key: string) => Deno.env.get(key);
     const apiKey = Deno.env.get('OPENROUTER_API_KEY');
-    if (!apiKey) return jsonResponse({ error: 'OPENROUTER_API_KEY not configured' }, 503);
 
     let requestedModel = body.model?.trim();
     if (!requestedModel || requestedModel === DEFAULT_MODEL) {
@@ -62,7 +72,10 @@ Deno.serve(async (request) => {
       }
     }
     const model = requestedModel || DEFAULT_MODEL;
-    if (!isFreeModel(model) && !paidModelsAllowed()) {
+    const useQwen = isQwenModel(model);
+    if (useQwen && !qwenConfigured(env)) return jsonResponse({ error: 'QWEN_API_KEY not configured' }, 503);
+    if (!useQwen && !apiKey) return jsonResponse({ error: 'OPENROUTER_API_KEY not configured' }, 503);
+    if (!useQwen && !isFreeModel(model) && !paidModelsAllowed()) {
       return jsonResponse({
         error: 'Paid OpenRouter models are disabled. Use openrouter/free or a model ID ending in :free.',
         requestedModel: model,
@@ -80,7 +93,11 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: 'prompt or messages with user content is required' }, 400);
     }
 
-    const response = await fetch(OPENROUTER_URL, {
+    const temperature = clampNumber(body.temperature, 0.3, 0, 1.5);
+    const maxTokens = clampNumber(body.maxTokens, 900, 1, 2000);
+    const response = useQwen
+      ? await qwenChat({ model, messages, temperature, max_tokens: maxTokens, enable_thinking: false, stream: false }, env)
+      : await fetch(OPENROUTER_URL, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -91,8 +108,8 @@ Deno.serve(async (request) => {
       body: JSON.stringify({
         model,
         messages,
-        temperature: clampNumber(body.temperature, 0.3, 0, 1.5),
-        max_tokens: clampNumber(body.maxTokens, 900, 1, 2000),
+        temperature,
+        max_tokens: maxTokens,
       }),
     });
 
@@ -105,7 +122,7 @@ Deno.serve(async (request) => {
     }
 
     await recordUsageEvent({
-      provider: 'openrouter',
+      provider: useQwen ? 'qwen' : 'openrouter',
       feature: body.feature || 'chat-completion',
       status: response.status,
       units: Number(data?.usage?.prompt_tokens) || 1,
@@ -123,8 +140,8 @@ Deno.serve(async (request) => {
       const retryAfter = response.headers.get('Retry-After');
       const retryAfterSeconds = retryAfter ? Number.parseInt(retryAfter, 10) : null;
       const friendly = response.status === 429
-        ? 'OpenRouter is rate limited right now. Please wait a bit before trying again.'
-        : `OpenRouter responded with ${response.status}`;
+        ? 'The AI service is rate limited right now. Please wait a bit before trying again.'
+        : `${useQwen ? 'Qwen' : 'OpenRouter'} responded with ${response.status}`;
       return jsonResponse({
         error: friendly,
         retryAfterSeconds,
@@ -133,7 +150,7 @@ Deno.serve(async (request) => {
     }
 
     const content = data?.choices?.[0]?.message?.content;
-    if (!content) return jsonResponse({ error: 'No content returned from OpenRouter' }, 500);
+    if (!content) return jsonResponse({ error: 'No content returned from the AI service' }, 500);
 
     return jsonResponse({
       content,

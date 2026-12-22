@@ -6,10 +6,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { generateContent } from '../_shared/qwen.ts';
 
-const GEMINI_MODEL = 'gemini-2.5-flash-lite';
-const GEMINI_URL =
-  `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const env = (key: string) => Deno.env.get(key);
 const PROMPT_VERSION = 'discipleship-guide-v1';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -87,18 +86,12 @@ Deno.serve(async (request) => {
       return jsonResponse({ guide: cached.content, cached: true });
     }
 
-    const apiKey = Deno.env.get('GEMINI_API_KEY');
-    if (!apiKey) return jsonResponse({ error: 'GEMINI_API_KEY not configured' }, 503);
-
     const passageText = await fetchPassageText(passage);
     if (!passageText) {
       return jsonResponse({ error: `Could not load the passage text for ${passage}.` }, 502);
     }
 
-    const res = await fetch(GEMINI_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body: JSON.stringify({
+    const { res, provider, model } = await generateContent({
         systemInstruction: {
           parts: [{
             text: 'You write discipleship conversation guides. Faithfulness to the passage, warmth, and practicality matter more than cleverness.',
@@ -111,21 +104,20 @@ Deno.serve(async (request) => {
           responseMimeType: 'application/json',
           responseSchema: GUIDE_SCHEMA,
         },
-      }),
-    });
+    }, { env });
     const data = await res.json();
     await recordUsageEvent({
-      provider: 'gemini',
+      provider,
       feature: 'discipleship-guide',
       status: res.status,
       request,
-      metadata: { sessionId, passage, model: GEMINI_MODEL },
+      metadata: { sessionId, passage, model },
     });
 
     if (!res.ok) {
       return jsonResponse({
         error: res.status === 429
-          ? 'Gemini is temporarily rate limited. Please try again shortly.'
+          ? 'The AI service is temporarily rate limited. Please try again shortly.'
           : `Guide generation failed with status ${res.status}.`,
         detail: data?.error?.message,
       }, res.status);

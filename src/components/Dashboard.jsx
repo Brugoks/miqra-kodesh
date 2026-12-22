@@ -614,7 +614,7 @@ export default function Dashboard({ session, userRole, organization }) {
 
       const seed = Math.floor(Date.now() % 1000000);
       const { data, error: genErr } = await supabase.functions.invoke('image-proxy', {
-        body: { prompt: finalPrompt, seed, steps: 8 },
+        body: { prompt: finalPrompt, seed, steps: 8, purpose: 'daily-image' },
       });
 
       if (genErr || !data?.image) {
@@ -675,7 +675,7 @@ export default function Dashboard({ session, userRole, organization }) {
 
         const seed = Math.floor(Date.now() % 1000000);
         const { data, error: genErr } = await supabase.functions.invoke('image-proxy', {
-          body: { prompt: finalPrompt, seed, steps: 8 },
+          body: { prompt: finalPrompt, seed, steps: 8, purpose: 'daily-image' },
         });
 
         if (ignore) return;

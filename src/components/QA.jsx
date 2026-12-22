@@ -122,7 +122,7 @@ const generateQuestionImage = async (title, body) => {
   const finalPrompt = `${artPrompt}, oil painting style, fine art, reverent atmosphere, warm soft light, no text, no words, no watermark`;
   const seed = getRandomSeed();
   const { data: imgData, error: imgErr } = await supabase.functions.invoke('image-proxy', {
-    body: { prompt: finalPrompt, seed, steps: 8 }
+    body: { prompt: finalPrompt, seed, steps: 8, purpose: 'qa-art' }
   });
 
   if (imgErr || !imgData?.image) {

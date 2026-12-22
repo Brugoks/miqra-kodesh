@@ -14,16 +14,30 @@
 // turned off, so they run at the lowest effort (see providerBody) with room for
 // it in `maxTokens`; that is quick enough not to need the warning.
 
+const QWEN = 'qwen';
 const SILICONFLOW = 'siliconflow';
 const OPENROUTER = 'openrouter';
 
-export const CANVAS_MODEL_PROVIDERS = [SILICONFLOW, OPENROUTER];
+export const CANVAS_MODEL_PROVIDERS = [QWEN, SILICONFLOW, OPENROUTER];
+// Everyone runs Qwen when QWEN_API_KEY is set; SiliconFlow's DeepSeek is the default otherwise.
+export const QWEN_CANVAS_DEFAULT_MODEL = 'qwen-plus';
 export const SILICONFLOW_DEFAULT_MODEL = 'deepseek-ai/DeepSeek-V4-Flash';
+
+const qwen = (model, label, extra = {}) => ({ provider: QWEN, model, label, maxTokens: 2200, thinks: false, ...extra });
 
 const siliconflow = (model, label, extra = {}) => ({ provider: SILICONFLOW, model, label, maxTokens: 2200, thinks: false, ...extra });
 const openrouter = (model, label, extra = {}) => ({ provider: OPENROUTER, model, label, maxTokens: 8000, thinks: false, ...extra });
 
 const GROUPS = [
+  {
+    id: QWEN,
+    label: 'Qwen Cloud · Alibaba Model Studio',
+    models: [
+      qwen(QWEN_CANVAS_DEFAULT_MODEL, 'Qwen Plus'),
+      qwen('qwen-flash', 'Qwen Flash'),
+      qwen('qwen-max', 'Qwen Max'),
+    ],
+  },
   {
     id: SILICONFLOW,
     label: 'SiliconFlow · Chinese models',

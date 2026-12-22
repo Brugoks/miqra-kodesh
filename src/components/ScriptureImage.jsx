@@ -94,7 +94,7 @@ export default function ScriptureImage({ reference, content, translation, insigh
     setImgUrl('');
     try {
       const { data, error: fnErr } = await supabase.functions.invoke('image-proxy', {
-        body: { prompt: finalPrompt, seed, steps: 8 },
+        body: { prompt: finalPrompt, seed, steps: 8, purpose: 'scripture-image' },
       });
       if (fnErr || !data?.image) {
         throw new Error(await imageGenerationErrorMessage({ data, error: fnErr }));

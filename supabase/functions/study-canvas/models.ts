@@ -1,7 +1,8 @@
-import { SILICONFLOW_DEFAULT_MODEL, canvasModelByKey } from '../../../src/lib/canvasModels.js';
+import { QWEN_CANVAS_DEFAULT_MODEL, SILICONFLOW_DEFAULT_MODEL, canvasModelByKey } from '../../../src/lib/canvasModels.js';
+import { QWEN_DEFAULT_BASE } from '../_shared/qwen.ts';
 import { CanvasError } from './core.ts';
 
-export type Provider = 'siliconflow' | 'openrouter';
+export type Provider = 'qwen' | 'siliconflow' | 'openrouter';
 export type Selection = {
   provider: Provider;
   model: string;
@@ -16,7 +17,8 @@ const SILICONFLOW_BASES = ['https://api.siliconflow.com/v1', 'https://api.silico
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 
 /**
- * Who answers a request. Everyone gets the configured SiliconFlow model. A
+ * Who answers a request. Everyone gets the configured Qwen model (SiliconFlow's
+ * when no Qwen key is set). A
  * developer may name any model in the shared registry by its key; for anyone
  * else the field is ignored rather than rejected, so a stale choice left on a
  * device (or a demoted account) degrades to the default instead of an error.
@@ -27,6 +29,9 @@ export function selectModel(choice: unknown, role: string, env: Env): Selection 
     const entry = canvasModelByKey(choice);
     if (!entry) throw new CanvasError('That model is not available for Living Canvas.');
     return { provider: entry.provider as Provider, model: entry.model, maxTokens: entry.maxTokens, explicit: true };
+  }
+  if (env('QWEN_API_KEY')?.trim()) {
+    return { provider: 'qwen', model: env('QWEN_CANVAS_MODEL') || QWEN_CANVAS_DEFAULT_MODEL, maxTokens: 2200, explicit: false };
   }
   return { provider: 'siliconflow', model: env('SILICONFLOW_CANVAS_MODEL') || SILICONFLOW_DEFAULT_MODEL, maxTokens: 2200, explicit: false };
 }
@@ -45,6 +50,12 @@ export function providerTarget(selection: Selection, env: Env): { url: string; h
       },
     };
   }
+  if (selection.provider === 'qwen') {
+    const key = env('QWEN_API_KEY')?.trim();
+    if (!key) throw new CanvasError('Qwen is not configured for Living Study Canvas yet.', 503);
+    const base = (env('QWEN_BASE_URL')?.trim() || QWEN_DEFAULT_BASE).replace(/\/$/, '');
+    return { url: `${base}/chat/completions`, headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } };
+  }
   const key = env('SILICONFLOW_API_KEY');
   if (!key) throw new CanvasError('SiliconFlow is not configured for Living Study Canvas yet.', 503);
   const base = (env('SILICONFLOW_BASE_URL') || SILICONFLOW_BASES[0]).replace(/\/$/, '');
@@ -53,7 +64,7 @@ export function providerTarget(selection: Selection, env: Env): { url: string; h
 }
 
 /**
- * The two providers switch reasoning off differently. SiliconFlow takes
+ * The providers switch reasoning off differently. SiliconFlow and Qwen take
  * `enable_thinking: false`. Every OpenRouter model offered here has mandatory
  * reasoning, so the lowest effort is requested and its text is dropped from the
  * reply; `max_tokens` counts reasoning, hence the larger budget. `require_parameters`
@@ -75,11 +86,12 @@ export function providerBody(selection: Selection, messages: Message[]) {
  * they need while trying models; everyone else keeps the generic sentence.
  */
 export function providerFailure(selection: Selection, status: number, detail: unknown) {
-  const name = selection.provider === 'openrouter' ? 'OpenRouter' : 'SiliconFlow';
+  const name = selection.provider === 'openrouter' ? 'OpenRouter' : selection.provider === 'qwen' ? 'Qwen' : 'SiliconFlow';
   const base = status === 429 ? `${name} is busy. Wait a moment and retry.`
     : status === 401 || status === 403 ? `The ${name} key could not be authorized. Check the server key${selection.provider === 'siliconflow' ? ' and region' : ''}.`
     : status === 402 ? `${name} reports the account is out of credits.`
     : selection.provider === 'siliconflow' ? 'SiliconFlow could not complete this study. Please retry or check the configured model.'
+    : selection.provider === 'qwen' ? 'Qwen could not complete this study. Please retry or check the configured model.'
     : 'OpenRouter could not complete this study. Please retry or choose another model.';
   const extra = selection.explicit && typeof detail === 'string' && detail.trim() ? ` (${detail.trim().slice(0, 200)})` : '';
   return { message: base + extra, status: status === 429 ? 429 : 502 };

@@ -30,7 +30,7 @@ describe('Living Canvas model registry', () => {
   it('has unique keys, known providers and a token budget for every model', () => {
     expect(new Set(CANVAS_MODELS.map((entry) => entry.key)).size).toBe(CANVAS_MODELS.length);
     for (const entry of CANVAS_MODELS) {
-      expect(['siliconflow', 'openrouter']).toContain(entry.provider);
+      expect(['qwen', 'siliconflow', 'openrouter']).toContain(entry.provider);
       expect(entry.key).toBe(canvasModelKey(entry.provider, entry.model));
       expect(entry.maxTokens).toBeGreaterThanOrEqual(2200);
       expect(entry.label).toBeTruthy();
@@ -42,6 +42,30 @@ describe('Living Canvas model registry', () => {
     expect(open.some((model) => model.startsWith('google/gemini'))).toBe(true);
     const sf = CANVAS_MODELS.filter((entry) => entry.provider === 'siliconflow').map((entry) => entry.model);
     expect(sf).toEqual(expect.arrayContaining(['deepseek-ai/DeepSeek-V4-Pro', 'moonshotai/Kimi-K3', 'zai-org/GLM-5.3', 'Qwen/Qwen3.8-2.4T-A95B', 'MiniMaxAI/MiniMax-M3']));
+  });
+});
+
+describe('Living Canvas on Qwen', () => {
+  const QWEN_ENV = { ...ENV, QWEN_API_KEY: 'sk-qwen' };
+  it('runs the default on Qwen Plus at the international endpoint once a Qwen key is set', async () => {
+    const { deps, invoke } = setup('developer', QWEN_ENV);
+    const response = await invoke();
+    expect(response.status).toBe(200);
+    const call = sent(deps);
+    expect(call.url).toBe('https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions');
+    expect(call.headers.Authorization).toBe('Bearer sk-qwen');
+    expect(call.body).toMatchObject({ model: 'qwen-plus', enable_thinking: false, response_format: { type: 'json_object' } });
+    expect(deps.recordUsage.mock.calls[0][0].provider).toBe('qwen');
+  });
+  it('honours QWEN_CANVAS_MODEL', async () => {
+    const { deps, invoke } = setup('developer', { ...QWEN_ENV, QWEN_CANVAS_MODEL: 'qwen-max' });
+    await invoke();
+    expect(sent(deps).body.model).toBe('qwen-max');
+  });
+  it('lets a developer still pick a SiliconFlow model', async () => {
+    const { deps, invoke } = setup('developer', QWEN_ENV);
+    await invoke({ modelChoice: keyOf('deepseek-ai/DeepSeek-V4-Pro') });
+    expect(sent(deps).url).toBe('https://api.siliconflow.com/v1/chat/completions');
   });
 });
 

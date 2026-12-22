@@ -1,5 +1,6 @@
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { recordUsageEvent } from '../_shared/usage.ts';
+import { qwenChat, qwenConfigured, qwenModel } from '../_shared/qwen.ts';
 import { InferenceClient } from 'https://esm.sh/@huggingface/inference@4.13.19';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.108.1';
 
@@ -170,7 +171,7 @@ Deno.serve(async (request) => {
       prompt,
       model,
       max_new_tokens = 512,
-      provider = 'groq',
+      provider: requestedProvider,
       task = 'chat',
       language = 'en',
       allow_fallback = true,
@@ -178,11 +179,16 @@ Deno.serve(async (request) => {
       prompt?: string | string[];
       model?: string;
       max_new_tokens?: number;
-      provider?: 'groq' | 'huggingface';
+      provider?: 'qwen' | 'groq' | 'huggingface';
       task?: 'chat' | 'embed' | 'similarity' | 'tts' | 'billing';
       language?: string;
       allow_fallback?: boolean;
     };
+
+    // Chat defaults to Qwen when it is configured, Groq otherwise. A caller that
+    // names a provider gets that provider.
+    const env = (key: string) => Deno.env.get(key);
+    const provider = requestedProvider || (qwenConfigured(env) ? 'qwen' : 'groq');
 
     if (provider === 'huggingface' && task === 'billing') {
       const hfToken = Deno.env.get('HF_TOKEN');
@@ -402,7 +408,37 @@ Deno.serve(async (request) => {
       return jsonResponse({ text: text?.trim() ?? '', provider: 'huggingface' });
     }
 
-    // ── Groq (default) ───────────────────────────────────────────────────────
+    // ── Qwen (default) ───────────────────────────────────────────────────────
+    if (provider === 'qwen') {
+      const qwenModelId = model || qwenModel(env, 'HF_PROXY_QWEN_MODEL');
+      const res = await qwenChat({
+        model: qwenModelId,
+        messages: [{ role: 'user', content: prompt }],
+        max_tokens: max_new_tokens,
+        temperature: 0.85,
+        top_p: 0.92,
+        enable_thinking: false,
+        stream: false,
+      }, env);
+      const data = await res.json().catch(() => null);
+      await recordUsageEvent({
+        provider: 'qwen',
+        feature: 'chat',
+        status: res.status,
+        units: Number(data?.usage?.prompt_tokens) || 1,
+        request,
+        metadata: { model: qwenModelId, max_new_tokens },
+      });
+      const text = data?.choices?.[0]?.message?.content;
+      if (res.ok && text) return jsonResponse({ text: text.trim(), provider: 'qwen' });
+      // Fall through to Groq below when it is set up; otherwise report Qwen's failure.
+      if (!Deno.env.get('GROQ_API_KEY') || !allow_fallback) {
+        return jsonResponse({ error: `Qwen error ${res.status}: ${data?.error?.message ?? ''}` }, res.ok ? 502 : res.status);
+      }
+      console.warn('Qwen chat failed; falling back to Groq', res.status);
+    }
+
+    // ── Groq (fallback) ──────────────────────────────────────────────────────
     const groqKey = Deno.env.get('GROQ_API_KEY');
     if (!groqKey) return jsonResponse({ error: 'GROQ_API_KEY not configured' }, 503);
 
@@ -410,7 +446,7 @@ Deno.serve(async (request) => {
       method: 'POST',
       headers: { Authorization: `Bearer ${groqKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: model || GROQ_DEFAULT_MODEL,
+        model: (provider === 'groq' && model) || GROQ_DEFAULT_MODEL,
         messages: [{ role: 'user', content: prompt }],
         max_tokens: max_new_tokens,
         temperature: 0.85,
@@ -422,7 +458,7 @@ Deno.serve(async (request) => {
       feature: 'chat',
       status: res.status,
       request,
-      metadata: { model: model || GROQ_DEFAULT_MODEL, max_new_tokens },
+      metadata: { model: (provider === 'groq' && model) || GROQ_DEFAULT_MODEL, max_new_tokens },
     });
 
     if (!res.ok) {

@@ -1,4 +1,6 @@
-// AI provider layer: Gemini (default), OpenRouter, and Groq, each with
+import { qwenChat, qwenConfigured, qwenModel } from '../_shared/qwen.ts';
+
+// AI provider layer: Qwen (default), Gemini, OpenRouter, and Groq, each with
 // retry/backoff on transient failures, plus a fallback chain driven by env
 // flags. Errors are typed (transient vs configuration) so callAi knows when
 // falling back is worthwhile.
@@ -11,7 +13,9 @@ const OPENROUTER_MODEL =
   Deno.env.get('BEREAN_OPENROUTER_MODEL') || Deno.env.get('OPENROUTER_MODEL') || 'openrouter/free';
 const GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODEL = Deno.env.get('BEREAN_GROQ_MODEL') || Deno.env.get('GROQ_MODEL') || 'llama-3.3-70b-versatile';
-const AI_PROVIDER = (Deno.env.get('BEREAN_AI_PROVIDER') || 'gemini').toLowerCase();
+const AI_PROVIDER = (Deno.env.get('BEREAN_AI_PROVIDER') || 'qwen').toLowerCase();
+const QWEN_FALLBACK_ENABLED = Deno.env.get('BEREAN_QWEN_FALLBACK_ENABLED') !== 'false';
+const env = (key: string) => Deno.env.get(key);
 const OPENROUTER_FALLBACK_ENABLED = Deno.env.get('BEREAN_OPENROUTER_FALLBACK_ENABLED') !== 'false';
 const GROQ_FALLBACK_ENABLED = Deno.env.get('BEREAN_GROQ_FALLBACK_ENABLED') !== 'false';
 const GEMINI_FALLBACK_ENABLED = Deno.env.get('BEREAN_GEMINI_FALLBACK_ENABLED') !== 'false';
@@ -19,7 +23,7 @@ const GEMINI_FALLBACK_ENABLED = Deno.env.get('BEREAN_GEMINI_FALLBACK_ENABLED') !
 const SYSTEM_PROMPT =
   'You are a careful, theologically humble Bible-study assistant helping church leaders examine teaching the way the Bereans did (Acts 17:11). Accuracy, source fidelity, and humility about uncertainty matter more than sounding confident. You annotate; the human leader decides.';
 
-export type AiProvider = 'gemini' | 'openrouter' | 'groq';
+export type AiProvider = 'qwen' | 'gemini' | 'openrouter' | 'groq';
 export type AiResult = {
   parsed: any;
   usage: any;
@@ -363,6 +367,88 @@ ${JSON.stringify(schema)}`;
   );
 }
 
+async function callQwen(
+  prompt: string,
+  schema: Record<string, unknown>,
+  maxOutputTokens: number,
+): Promise<AiResult> {
+  if (!qwenConfigured(env)) {
+    throw new AiProviderError('qwen', 'QWEN_API_KEY not configured', { configuration: true, status: 503 });
+  }
+  const model = qwenModel(env, 'BEREAN_QWEN_MODEL');
+  const chat = {
+    model,
+    messages: [
+      {
+        role: 'system',
+        content: `${SYSTEM_PROMPT}\n\nRespond with a single JSON value matching this JSON Schema, and nothing else:\n${JSON.stringify(schema)}`,
+      },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0.2,
+    max_tokens: maxOutputTokens,
+    response_format: { type: 'json_object' },
+    enable_thinking: false,
+    stream: false,
+  };
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let response: Response;
+    try {
+      response = await qwenChat(chat, env);
+    } catch (err) {
+      if (attempt < 2) continue;
+      throw new AiProviderError('qwen', `Qwen request failed: ${(err as Error).message}`, { transient: true });
+    }
+    const raw = await response.text();
+    let data: any = null;
+    try { data = JSON.parse(raw); } catch { /* surfaced below */ }
+    if (!response.ok) {
+      const detail = data?.error?.message || raw || `status ${response.status}`;
+      const isTransient = response.status === 429 || response.status >= 500
+        || /rate limit|throttl|quota|try again|overloaded/i.test(detail);
+      if (isTransient && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
+        continue;
+      }
+      if (isTransient) {
+        throw new AiProviderError(
+          'qwen',
+          'The AI review service is busy right now. Please wait a moment and try again.',
+          { transient: true, status: response.status },
+        );
+      }
+      const isConfiguration = response.status === 401 || response.status === 403
+        || /api key|model.*(not|does not) exist|access denied/i.test(detail);
+      throw new AiProviderError('qwen', `Qwen request failed: ${detail}`, {
+        configuration: isConfiguration,
+        status: response.status,
+      });
+    }
+
+    const content = data?.choices?.[0]?.message?.content;
+    try {
+      return {
+        parsed: parseJsonContent(typeof content === 'string' ? content : ''),
+        usage: data?.usage,
+        provider: 'qwen',
+        model: data?.model || model,
+      };
+    } catch {
+      throw new AiProviderError(
+        'qwen',
+        'The AI review service returned an incomplete response. Please try again.',
+        { transient: true },
+      );
+    }
+  }
+  throw new AiProviderError(
+    'qwen',
+    'The AI review service is busy right now. Please wait a moment and try again.',
+    { transient: true, status: 503 },
+  );
+}
+
 export async function callAi(
   prompt: string,
   schema: Record<string, unknown>,
@@ -373,8 +459,11 @@ export async function callAi(
     ? 'openrouter'
     : AI_PROVIDER === 'groq'
       ? 'groq'
-      : 'gemini';
+      : AI_PROVIDER === 'gemini'
+        ? 'gemini'
+        : 'qwen';
   const providers: AiProvider[] = [primaryProvider];
+  if (primaryProvider !== 'qwen' && QWEN_FALLBACK_ENABLED) providers.push('qwen');
   if (primaryProvider !== 'gemini' && GEMINI_FALLBACK_ENABLED) providers.push('gemini');
   if (primaryProvider !== 'openrouter' && OPENROUTER_FALLBACK_ENABLED) providers.push('openrouter');
   if (primaryProvider !== 'groq' && GROQ_FALLBACK_ENABLED) providers.push('groq');
@@ -385,6 +474,7 @@ export async function callAi(
     try {
       if (provider === 'openrouter') return await callOpenRouter(prompt, schema, maxOutputTokens, schemaName);
       if (provider === 'groq') return await callGroq(prompt, schema, maxOutputTokens);
+      if (provider === 'qwen') return await callQwen(prompt, schema, maxOutputTokens);
       return await callGemini(prompt, schema, maxOutputTokens);
     } catch (error) {
       if (!primaryError) primaryError = error;

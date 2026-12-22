@@ -301,7 +301,7 @@ export default function StudyJournal({ session, userId, isConfigured, activeOrgI
       const finalPrompt = `${artPrompt}, oil painting style, fine art, reverent atmosphere, warm soft light, no text, no words, no watermark`;
       const seed = Math.floor(Math.random() * 1000000);
       const { data: imgData, error: imgErr } = await supabase.functions.invoke('image-proxy', {
-        body: { prompt: finalPrompt, seed, steps: 8 }
+        body: { prompt: finalPrompt, seed, steps: 8, purpose: 'journal-art' }
       });
 
       if (imgErr || !imgData?.image) {
