@@ -6,6 +6,7 @@
 import { createTableau, wave } from './sceneTableau.js';
 import { COMMON_POSES, FLOOR_SIT } from './tableauPoses.js';
 import { createHerd } from './sceneAnimals.js';
+import { DONKEY_NOSEBAND, donkeyBack } from './sceneDonkey.js';
 import { eventFloorAt } from './jerusalemTopography.js';
 
 const JESUS = { model: 'human-jesus' };
@@ -35,7 +36,8 @@ const toward = ([x, , z]) => [x, z];
 const ENTRY_POINT = [135, 28];
 const ENTRY_HEADING = -Math.PI / 2;
 export const ENTRY_COLT_SCALE = 1.13;
-export const ENTRY_COLT_BACK = (0.98 + 0.25 - 0.16) * ENTRY_COLT_SCALE;
+// Where the rider's seat is: the donkey's own back, at the colt's scale.
+export const ENTRY_COLT_BACK = donkeyBack(ENTRY_COLT_SCALE);
 const entryFrame = (s, lateral = 0) => [ENTRY_POINT[0] - s, ENTRY_POINT[1] + lateral];
 const pitchAlong = ([x, z], heading) => {
   const distance = 0.75;
@@ -126,7 +128,7 @@ function entryProps(kit) {
   const floor = eventFloorAt(...ENTRY_POINT);
   const pitch = pitchAlong(ENTRY_POINT, ENTRY_HEADING);
   const herd = createHerd(THREE, {
-    name: 'entry-colt', groundAt: (x, z) => eventFloorAt(x, z) - 0.16 * ENTRY_COLT_SCALE,
+    name: 'entry-colt', groundAt: eventFloorAt,
     quality: 'high',
     animals: [{ species: 'donkey', pose: 'stand', x: ENTRY_POINT[0], z: ENTRY_POINT[1], facing: ENTRY_HEADING, pitch, scale: ENTRY_COLT_SCALE, phase: 0.4 }],
   });
@@ -150,24 +152,28 @@ function entryProps(kit) {
   }
   group.add(saddle);
 
-  // Attach facial detail to the animated head matrix, not the stationary
-  // saddle. Reins are rebuilt from the posed hand and halter each frame.
+  // The halter rides on the animated head: a noseband on the muzzle, a crown
+  // piece round behind the ears and a cheek strap each side joining them.
+  // Reins are rebuilt from the posed hand and the noseband each frame.
+  const up = new THREE.Vector3(0, 1, 0);
   const headDetails = new THREE.Group();
   headDetails.matrixAutoUpdate = false;
   group.add(headDetails);
   const headMesh = herd.meshes.find((mesh) => mesh.name.endsWith('-heads'));
   const headMatrix = new THREE.Matrix4();
+  const [nx, ny, nz] = DONKEY_NOSEBAND;
+  const noseband = addMesh(new THREE.TorusGeometry(0.066, 0.007, 6, 18), 'cord', [nx, ny, nz], headDetails);
+  noseband.name = 'entry-colt-halter';
+  noseband.scale.set(0.9, 1, 1);
+  const crown = addMesh(new THREE.TorusGeometry(0.1, 0.006, 6, 20), 'cord', [0, -0.005, -0.015], headDetails);
+  crown.scale.set(0.88, 1.15, 1);
   for (const side of [-1, 1]) {
-    const eye = addMesh(new THREE.SphereGeometry(0.5, 8, 6), 'darkTimber', [side * 0.46, 0.15, 0.65], headDetails);
-    eye.scale.set(0.17, 0.16, 0.09);
-    eye.name = 'entry-colt-eye';
+    const from = new THREE.Vector3(side * 0.066, ny, nz);
+    const to = new THREE.Vector3(side * 0.09, 0.005, -0.015);
+    const strap = addMesh(new THREE.CylinderGeometry(0.005, 0.005, from.distanceTo(to), 4), 'cord',
+      from.clone().add(to).multiplyScalar(0.5).toArray(), headDetails);
+    strap.quaternion.setFromUnitVectors(up, to.clone().sub(from).normalize());
   }
-  const halter = addMesh(new THREE.TorusGeometry(0.42, 0.035, 6, 18), 'cord', [0, -0.06, 1.03], headDetails);
-  halter.scale.set(0.9, 0.8, 0.7);
-  const neck = addMesh(new THREE.CylinderGeometry(0.13, 0.2, 1, 12), 'wool');
-  neck.name = 'entry-colt-neck';
-  const mane = addMesh(new THREE.BoxGeometry(0.07, 0.9, 0.1), 'darkTimber', [0, 0, -0.15], neck);
-  mane.name = 'entry-colt-mane';
   const reinLines = [-1, 1].map(() => {
     const geometry = own(new THREE.BufferGeometry());
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(36), 3));
@@ -176,22 +182,16 @@ function entryProps(kit) {
     group.add(line);
     return line;
   });
-  const up = new THREE.Vector3(0, 1, 0);
-  const neckBase = new THREE.Vector3(ENTRY_POINT[0] - 0.4, floor + 1.05, ENTRY_POINT[1]);
-  const headCentre = new THREE.Vector3(), hand = new THREE.Vector3();
+  const hand = new THREE.Vector3();
   function updateColt(time, actors) {
     herd.update(time);
     headMesh.getMatrixAt(0, headMatrix);
     headDetails.matrix.copy(headMatrix);
-    headCentre.set(0, 0, 0.18).applyMatrix4(headMatrix);
-    neck.position.copy(neckBase).lerp(headCentre, 0.5);
-    neck.scale.y = neckBase.distanceTo(headCentre);
-    neck.quaternion.setFromUnitVectors(up, headCentre.clone().sub(neckBase).normalize());
     const grip = actors?.get('jesus')?.root.getObjectByName('mixamorigLeftHand');
     if (grip) grip.getWorldPosition(hand);
     else hand.set(ENTRY_POINT[0] - 0.35, floor + ENTRY_COLT_BACK + 0.5, ENTRY_POINT[1]);
     reinLines.forEach((line, index) => {
-      const start = new THREE.Vector3(index ? 0.35 : -0.35, 0, 1.03).applyMatrix4(headMatrix);
+      const start = new THREE.Vector3(index ? 0.066 : -0.066, ny, nz).applyMatrix4(headMatrix);
       const position = line.geometry.attributes.position;
       for (let i = 0; i < 12; i += 1) {
         const t = i / 11, point = start.clone().lerp(hand, t);

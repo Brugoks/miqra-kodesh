@@ -133,7 +133,10 @@ describe('createCapernaumLife', () => {
       });
       const h = stats(high);
       const l = stats(low);
-      expect(h.draws).toBeLessThanOrEqual(20);
+      // 20 until the donkeys got their own anatomy (sceneDonkey.js: barrel, neck,
+      // head, ears, legs, tail and panniers, 7 draws against the old rig's shared
+      // 9 for everyone); the stock rig for the flock and dogs is 6 of these.
+      expect(h.draws).toBeLessThanOrEqual(24);
       expect(h.triangles).toBeLessThan(60000);
       expect(l.triangles).toBeLessThan(h.triangles);
     } finally {

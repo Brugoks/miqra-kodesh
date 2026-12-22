@@ -77,8 +77,11 @@ describe('immersive Jerusalem build', () => {
     expect(built.figures.filter((figure) => figure.id.startsWith('eastern-pilgrim-')).length).toBe(48);
     expect(JERUSALEM_EVENT_STAGES['entry-gate'].cast.length).toBeGreaterThanOrEqual(30);
     expect(ENTRY_COLT_BACK).toBeGreaterThan(1.2);
-    expect(built.root.getObjectByName('entry-colt-muzzles')).toBeTruthy();
-    expect(built.root.getObjectByName('entry-colt-hooves')).toBeTruthy();
+    // A neck joining head to chest, and the halter on the head.
+    for (const part of ['bodies', 'necks', 'heads', 'ears', 'legs', 'tails']) {
+      expect(built.root.getObjectByName(`entry-colt-donkey-${part}`), part).toBeTruthy();
+    }
+    expect(built.root.getObjectByName('entry-colt-halter')).toBeTruthy();
     expect(built.root.getObjectByName('entry-colt-cloaks-and-tack')).toBeTruthy();
     expect(built.root.getObjectByName('entry-colt-rein')).toBeTruthy();
     built.dispose();

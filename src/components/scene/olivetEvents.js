@@ -22,6 +22,7 @@
 
 import { createTableau, wave } from './sceneTableau.js';
 import { createHerd } from './sceneAnimals.js';
+import { DONKEY_NOSEBAND, donkeyBack } from './sceneDonkey.js';
 import {
   EVENT_GROUND, FARMSTEAD, groundAt,
 } from './olivetDimensions.js';
@@ -70,10 +71,10 @@ function pitchAlong([x, z], heading) {
   return Math.atan2(behind - ahead, 2 * e);
 }
 
-// The colt's back, the height a rider's hips are posed to (sceneAnimals.js
-// SPECIES.donkey: barrel centre at `stand`, half its height above it).
+// The colt's back, the height a rider's hips are posed to (sceneDonkey.js: the
+// barrel's centre at `stand`, half its height above it, feet on the ground).
 export const COLT_SCALE = 0.85;
-export const COLT_BACK = (0.98 + 0.25) * COLT_SCALE;
+export const COLT_BACK = donkeyBack(COLT_SCALE);
 
 // --- props --------------------------------------------------------------------
 
@@ -363,8 +364,12 @@ function coltProps(kit) {
   post.position.set(TETHER[0], groundAt(...TETHER) + 0.55, TETHER[1]);
   post.castShadow = true;
   group.add(post);
-  // The halter rope from the post to the colt's head.
-  const head = new THREE.Vector3(COLT_TIED.x, groundAt(COLT_TIED.x, COLT_TIED.z) + 1.05, COLT_TIED.z - 0.75);
+  // The halter rope from the post to the colt's muzzle, wherever its head is.
+  const head = new THREE.Vector3(...DONKEY_NOSEBAND);
+  const headMesh = herd.meshes.find((mesh) => mesh.name.endsWith('-heads'));
+  const headMatrix = new THREE.Matrix4();
+  headMesh.getMatrixAt(0, headMatrix);
+  head.applyMatrix4(headMatrix);
   const top = new THREE.Vector3(TETHER[0], groundAt(...TETHER) + 0.95, TETHER[1]);
   const rope = new THREE.Mesh(own(new THREE.CylinderGeometry(0.008, 0.008, head.distanceTo(top), 4)), material('cord'));
   rope.position.copy(head).add(top).multiplyScalar(0.5);
@@ -403,7 +408,7 @@ const ENTRY_CROWD = [
 export const ENTRY_CAST = [
   { id: 'jesus', ...JESUS, pose: 'rider', position: ENTRY_JESUS, facing: ENTRY_HEADING, principal: true, solid: true, radius: 0.9 },
   // Leading the colt by its halter.
-  { id: 'leading', ...OTHERS[4], motion: 'weight-shift', position: at(...entry(1.5, 0.5)), facing: ENTRY_HEADING },
+  { id: 'leading', ...OTHERS[4], motion: 'weight-shift', position: at(...entry(1.5, 0.4)), facing: ENTRY_HEADING },
   ...ENTRY_CROWD.map(([s, l, motion, who], i) => ({
     id: `crowd-${i}`,
     ...who,

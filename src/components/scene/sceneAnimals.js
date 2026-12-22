@@ -3,9 +3,13 @@
 // A first-century village without a goat in it is a museum. These are built
 // the way sceneFigures.js builds people: one reusable rig of Object3Ds is
 // posed per animal per frame and read out as world matrices into a handful of
-// InstancedMeshes shared by every species — bodies, heads, legs, ears, horns,
-// tails and panniers — so a whole farmyard is seven draw calls. Species differ
-// in their proportions and colours, not in their geometry.
+// InstancedMeshes shared by every species — bodies, heads, legs, ears, horns
+// and tails — so a whole farmyard is six draw calls. Species differ in their
+// proportions and colours, not in their geometry.
+//
+// The exception is the donkey. It is looked at from close to, and ridden, so it
+// has an anatomy of its own in sceneDonkey.js and createHerd hands its donkeys
+// there; everything else in this file is the stock rig.
 //
 // Poses are pure functions of time and each animal's own phase, and walking is
 // driven by distance covered, as it is for people, so legs never skate.
@@ -17,34 +21,55 @@
 // three.js is passed in, so the module stays importable in jsdom.
 
 import { routePlan, sampleRoute } from './sceneRoutes.js';
+import { DONKEY, createDonkeys } from './sceneDonkey.js';
+
+// A leg leaves the barrel this fraction of the barrel's height below its centre.
+const LEG_TOP = 0.2;
+// Lying down, the forelegs fold forward and the hind legs back (radians), and
+// every leg shortens by this fraction.
+const LIE_FORE = 1.4;
+const LIE_HIND = 1.2;
+const LIE_SHORTEN = 0.2;
+
+// The height of the barrel's centre that puts the feet on the ground. It is
+// worked out from the legs, not written down, because the numbers it replaced
+// were: every animal floated 7-14 cm above the ground it was placed on.
+const grounded = (spec) => ({ ...spec, stand: spec.leg[0] + LEG_TOP * spec.body[1] });
+
+// Where the barrel's centre sits when the animal lies: the belly on the ground,
+// but never so low that a folded hind leg's tip goes through it.
+function restingHeight(spec) {
+  const bh = spec.body[1];
+  // (A leg's bottom is a disc 0.75 of its radius wide, tilted with the leg.)
+  const tip = spec.leg[0] * (1 - LIE_SHORTEN) * Math.cos(LIE_HIND) + spec.leg[1] * 0.75 * Math.sin(LIE_HIND);
+  return Math.max(bh * 0.48, LEG_TOP * bh + tip);
+}
 
 // Proportions in metres. `body` is [width, height, length] of the barrel;
-// `stand` the height of its centre; `leg` length and radius; `head` the head's
-// size; `ear`, `horn`, `tail` what they sound like.
+// `stand` (derived: see `grounded`) the height of its centre; `leg` length and
+// radius; `head` the head's size; `ear`, `horn`, `tail` what they sound like.
 export const SPECIES = {
   // The Syrian black goat: long black hair, swept-back horns. Herds of them
   // are what the hills of Galilee still look like from a distance.
-  goat: {
-    body: [0.34, 0.36, 0.78], stand: 0.64, leg: [0.46, 0.035], head: [0.13, 0.15, 0.28], neck: 0.32,
+  goat: grounded({
+    body: [0.34, 0.36, 0.78], leg: [0.46, 0.035], head: [0.13, 0.15, 0.28], neck: 0.32,
     ear: [0.03, 0.14, 0.06], horn: 0.24, tail: [0.03, 0.12], colours: [0x1c1916, 0x241f1b, 0x2c241e], face: null,
-  },
+  }),
   // The fat-tailed Awassi: cream fleece, brown face, the heavy tail that
   // Leviticus 3:9 names among the offerings.
-  sheep: {
-    body: [0.42, 0.42, 0.8], stand: 0.62, leg: [0.4, 0.035], head: [0.12, 0.15, 0.26], neck: 0.26,
+  sheep: grounded({
+    body: [0.42, 0.42, 0.8], leg: [0.4, 0.035], head: [0.12, 0.15, 0.26], neck: 0.26,
     ear: [0.03, 0.1, 0.07], horn: 0, tail: [0.13, 0.22], colours: [0xd6cbb2, 0xcfc2a6, 0xe0d6c0], face: 0x5a4636,
-  },
-  // The donkey: the pack animal of the Via Maris and of every village.
-  donkey: {
-    body: [0.46, 0.5, 1.08], stand: 0.98, leg: [0.72, 0.05], head: [0.17, 0.2, 0.46], neck: 0.52,
-    ear: [0.045, 0.26, 0.08], horn: 0, tail: [0.035, 0.42], colours: [0x6e6254, 0x7d7060, 0x5f5549], face: 0xb8ab95,
-  },
+  }),
+  // The donkey: the pack animal of the Via Maris and of every village. Drawn by
+  // sceneDonkey.js, which owns its proportions; only the coats are listed here.
+  donkey: { colours: DONKEY.colours },
   // The pariah dog of the Levant: tan, lean, curled tail — the village's
   // scavenger rather than anyone's pet.
-  dog: {
-    body: [0.24, 0.26, 0.6], stand: 0.5, leg: [0.38, 0.03], head: [0.11, 0.12, 0.24], neck: 0.18,
+  dog: grounded({
+    body: [0.24, 0.26, 0.6], leg: [0.38, 0.03], head: [0.11, 0.12, 0.24], neck: 0.18,
     ear: [0.03, 0.08, 0.05], horn: 0, tail: [0.025, 0.28], colours: [0xb08a5a, 0xa27c4c, 0xc39a68], face: null,
-  },
+  }),
 };
 
 // --- quadruped poses -----------------------------------------------------------
@@ -82,8 +107,6 @@ function makeQuadrupedRig(THREE) {
   body.add(neck);
   const head = new THREE.Object3D();
   neck.add(head);
-  const muzzle = new THREE.Object3D();
-  head.add(muzzle);
   const ears = [new THREE.Object3D(), new THREE.Object3D()];
   const horns = [new THREE.Object3D(), new THREE.Object3D()];
   ears.forEach((ear) => head.add(ear));
@@ -93,18 +116,14 @@ function makeQuadrupedRig(THREE) {
     body.add(pivot);
     const limb = new THREE.Object3D();
     pivot.add(limb);
-    const hoof = new THREE.Object3D();
-    pivot.add(hoof);
-    return { pivot, limb, hoof };
+    return { pivot, limb };
   });
   const tail = new THREE.Object3D();
   body.add(tail);
   const tailPiece = new THREE.Object3D();
   tail.add(tailPiece);
-  const panniers = [new THREE.Object3D(), new THREE.Object3D()];
-  panniers.forEach((pannier) => body.add(pannier));
   root.matrixAutoUpdate = false;
-  return { root, body, barrel, neck, head, muzzle, ears, horns, legs, tail, tailPiece, panniers };
+  return { root, body, barrel, neck, head, ears, horns, legs, tail, tailPiece };
 }
 
 // Where an animal is at time t: fixed, wandering round a small patch, or
@@ -130,7 +149,60 @@ function locate(animal, t) {
   return { x: animal.x, z: animal.z, facing: animal.facing || 0, gait: null };
 }
 
+// Where an animal is and what it is doing at time t: its place, its pose and
+// whether it is walking. `id` is its index in the herd it was listed in, which is
+// the default phase and picks its coat.
+function stateAt(animal, t, id) {
+  const where = locate(animal, t);
+  const moving = where.gait !== null;
+  const pose = (POSES[moving ? 'graze' : animal.pose] || POSES.stand)(t, animal.phase || id);
+  if (moving && animal.route) { pose.head = 0.1; pose.headTurn = 0; }
+  return { where, pose, moving };
+}
+
+// Donkeys are drawn by sceneDonkey.js, everything else by the stock rig below.
+// A herd with no donkey is just the stock rig; one with donkeys is the two side
+// by side, behind the same interface.
 export function createHerd(THREE, { animals = [], quality = 'high', groundAt = null, name = 'herd' } = {}) {
+  const donkeys = [];
+  const others = [];
+  animals.forEach((animal, i) => (animal.species === 'donkey' ? donkeys : others).push(i));
+  if (!donkeys.length) return createStockHerd(THREE, { animals, quality, groundAt, name }, animals.map((_, i) => i));
+
+  const group = new THREE.Group();
+  group.name = name;
+  const stock = others.length
+    ? createStockHerd(THREE, { animals: others.map((i) => animals[i]), quality, groundAt, name }, others)
+    : null;
+  if (stock) {
+    stock.group.name = `${name}-stock`;
+    group.add(stock.group);
+  }
+  const donkeyHerd = createDonkeys(THREE, {
+    animals: donkeys.map((i) => animals[i]), ids: donkeys, quality, groundAt, name, stateAt,
+  });
+  group.add(donkeyHerd.group);
+  return {
+    group,
+    count: animals.length,
+    meshes: [...(stock ? stock.meshes : []), ...donkeyHerd.meshes],
+    // Where each animal is now, for collision and for tests.
+    positionOf(i, t) { return locate(animals[i], t); },
+    update(elapsed) {
+      if (stock) stock.update(elapsed);
+      donkeyHerd.update(elapsed);
+    },
+    dispose() {
+      if (stock) stock.dispose();
+      donkeyHerd.dispose();
+      group.removeFromParent();
+    },
+  };
+}
+
+// `ids` are the animals' indices in the list they were taken from, so that
+// pulling the donkeys out leaves everyone else's default phase and coat as it was.
+function createStockHerd(THREE, { animals = [], quality = 'high', groundAt = null, name = 'herd' } = {}, ids = []) {
   const low = quality === 'low';
   const group = new THREE.Group();
   group.name = name;
@@ -147,16 +219,8 @@ export function createHerd(THREE, { animals = [], quality = 'high', groundAt = n
   const unitEar = own(new THREE.SphereGeometry(0.5, 6, 4));
   const unitHorn = own(new THREE.ConeGeometry(0.5, 1, 5).translate(0, 0.5, 0));
   const unitTail = own(new THREE.ConeGeometry(1, 1, 5).translate(0, -0.5, 0));
-  const unitPannier = own(new THREE.BoxGeometry(1, 1, 1));
-  const unitMuzzle = own(new THREE.SphereGeometry(0.5, seg - 2, Math.max(5, seg - 5)));
-  const unitHoof = own(new THREE.CylinderGeometry(0.75, 0.9, 1, 7));
   const coat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
   materials.push(coat);
-  const woven = new THREE.MeshStandardMaterial({ color: 0x8a6e48, roughness: 1 });
-  materials.push(woven);
-  const donkeyMuzzle = new THREE.MeshStandardMaterial({ color: 0xb7aa94, roughness: 1 });
-  const donkeyDark = new THREE.MeshStandardMaterial({ color: 0x332d28, roughness: 0.96 });
-  materials.push(donkeyMuzzle, donkeyDark);
 
   const make = (geometry, material, n, partName) => {
     const mesh = new THREE.InstancedMesh(geometry, material, n);
@@ -176,17 +240,12 @@ export function createHerd(THREE, { animals = [], quality = 'high', groundAt = n
   const ears = make(unitEar, coat, count * 2, 'ears');
   const tails = make(unitTail, coat, count, 'tails');
   const hasHorns = animals.some((a) => SPECIES[a.species]?.horn > 0);
-  const hasPanniers = animals.some((a) => a.panniers);
-  const hasDonkeys = animals.some((a) => a.species === 'donkey');
   const horns = hasHorns ? make(unitHorn, coat, count * 2, 'horns') : null;
-  const panniers = hasPanniers ? make(unitPannier, woven, count * 2, 'panniers') : null;
-  const muzzles = hasDonkeys ? make(unitMuzzle, donkeyMuzzle, count, 'muzzles') : null;
-  const hooves = hasDonkeys ? make(unitHoof, donkeyDark, count * 4, 'hooves') : null;
 
   const colour = new THREE.Color();
   animals.forEach((animal, i) => {
     const spec = SPECIES[animal.species];
-    const coatColour = animal.colour ?? spec.colours[i % spec.colours.length];
+    const coatColour = animal.colour ?? spec.colours[ids[i] % spec.colours.length];
     colour.setHex(coatColour);
     bodies.setColorAt(i, colour);
     tails.setColorAt(i, colour);
@@ -206,14 +265,11 @@ export function createHerd(THREE, { animals = [], quality = 'high', groundAt = n
     const t = elapsed || 0;
     animals.forEach((animal, i) => {
       const spec = SPECIES[animal.species];
-      const where = locate(animal, t);
-      const moving = where.gait !== null;
-      const pose = (POSES[moving ? 'graze' : animal.pose] || POSES.stand)(t, animal.phase || i);
-      if (moving && animal.route) { pose.head = 0.1; pose.headTurn = 0; }
+      const { where, pose, moving } = stateAt(animal, t, ids[i]);
       const scale = animal.scale || 1;
       const [bw, bh, bl] = spec.body;
       const ground = groundAt ? groundAt(where.x, where.z) : (animal.y || 0);
-      const stand = spec.stand * (1 - pose.lie * 0.62);
+      const stand = spec.stand + (restingHeight(spec) - spec.stand) * pose.lie;
 
       rig.root.position.set(where.x, ground, where.z);
       // Standing on a slope, nose down it (`pitch`, radians) — a colt on the
@@ -228,13 +284,11 @@ export function createHerd(THREE, { animals = [], quality = 'high', groundAt = n
       rig.head.position.set(0, spec.neck * 0.9, 0);
       rig.head.rotation.set(0.7, 0, 0);
       rig.head.scale.set(...spec.head);
-      rig.muzzle.position.set(0, -0.12, 1.05);
-      rig.muzzle.scale.set(0.78, 0.58, 0.7);
       // Ears and horns in the head's own (unit) space, so they scale with it.
       rig.ears.forEach((ear, k) => {
         const side = k ? 1 : -1;
         ear.position.set(side * 0.55, 0.35, 0.15);
-        ear.rotation.set(0, 0, side * (animal.species === 'donkey' ? 0.25 : 1.1));
+        ear.rotation.set(0, 0, side * 1.1);
         ear.scale.set(spec.ear[0] / spec.head[0], spec.ear[1] / spec.head[1], spec.ear[2] / spec.head[2]);
       });
       rig.horns.forEach((horn, k) => {
@@ -250,23 +304,15 @@ export function createHerd(THREE, { animals = [], quality = 'high', groundAt = n
       const corners = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
       rig.legs.forEach((leg, k) => {
         const [sx, sz] = corners[k];
-        leg.pivot.position.set(sx * bw * 0.32, -bh * 0.2, sz * bl * 0.34);
+        leg.pivot.position.set(sx * bw * 0.32, -bh * LEG_TOP, sz * bl * 0.34);
         const swing = (k === 0 || k === 3 ? 1 : -1) * stride;
-        leg.pivot.rotation.set(swing - pose.lie * (sz > 0 ? 1.4 : -1.2), 0, 0);
-        const length = spec.leg[0] * (1 - pose.lie * 0.2);
+        leg.pivot.rotation.set(swing - pose.lie * (sz > 0 ? LIE_FORE : -LIE_HIND), 0, 0);
+        const length = spec.leg[0] * (1 - pose.lie * LIE_SHORTEN);
         leg.limb.scale.set(spec.leg[1], length, spec.leg[1]);
-        leg.hoof.position.set(0, -length + 0.035, 0.02);
-        leg.hoof.scale.set(0.075, 0.075, 0.105);
       });
       rig.tail.position.set(0, bh * 0.2, -bl * 0.48);
       rig.tail.rotation.set(0.35 + pose.tail * 0.4 + (animal.species === 'dog' ? -2.2 : 0), pose.tail, 0);
       rig.tailPiece.scale.set(spec.tail[0], spec.tail[1], spec.tail[0]);
-
-      rig.panniers.forEach((pannier, k) => {
-        const side = k ? 1 : -1;
-        pannier.position.set(side * (bw * 0.62 + 0.08), -0.02, 0.05);
-        pannier.scale.set(0.2, 0.42, 0.55);
-      });
 
       rig.root.updateMatrix();
       rig.root.updateMatrixWorld(true);
@@ -276,18 +322,15 @@ export function createHerd(THREE, { animals = [], quality = 'high', groundAt = n
       rig.ears.forEach((ear, k) => ears.setMatrixAt(i * 2 + k, ear.matrixWorld));
       tails.setMatrixAt(i, rig.tailPiece.matrixWorld);
       if (horns) rig.horns.forEach((horn, k) => horns.setMatrixAt(i * 2 + k, spec.horn > 0 ? horn.matrixWorld : zero));
-      if (panniers) rig.panniers.forEach((p, k) => panniers.setMatrixAt(i * 2 + k, animal.panniers ? p.matrixWorld : zero));
-      if (muzzles) muzzles.setMatrixAt(i, animal.species === 'donkey' ? rig.muzzle.matrixWorld : zero);
-      if (hooves) rig.legs.forEach((leg, k) => hooves.setMatrixAt(i * 4 + k, animal.species === 'donkey' ? leg.hoof.matrixWorld : zero));
     });
-    for (const mesh of [bodies, heads, legs, ears, tails, horns, panniers, muzzles, hooves].filter(Boolean)) mesh.instanceMatrix.needsUpdate = true;
+    for (const mesh of [bodies, heads, legs, ears, tails, horns].filter(Boolean)) mesh.instanceMatrix.needsUpdate = true;
   }
   update(0);
 
   return {
     group,
     count,
-    meshes: [bodies, heads, legs, ears, tails, horns, panniers, muzzles, hooves].filter(Boolean),
+    meshes: [bodies, heads, legs, ears, tails, horns].filter(Boolean),
     // Where each animal is now, for collision and for tests.
     positionOf(i, t) {
       const where = locate(animals[i], t);
