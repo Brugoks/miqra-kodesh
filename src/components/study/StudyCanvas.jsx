@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BookOpen, Check, Layers3, Loader2, Save, Send, Share2, Square, Trash2 } from 'lucide-react';
+import { BookOpen, Check, Layers3, Library, Loader2, Save, Send, Share2, Square, Trash2 } from 'lucide-react';
 import { isAdminRole, isDeveloperRole } from '../../lib/roles';
 import { deleteCanvas, isCanvasSyncAvailable, listCanvases, loadCanvas, requestCanvas, saveCanvas, setCanvasSharing } from '../../lib/studyCanvas';
 import { DEFAULT_FOCUS, MAX_PASSAGES, MAX_PINS, MAX_STEPS, buildTurns, citedSourceIds, combinedSources, orderTree } from '../../lib/studyCanvasModel';
@@ -12,6 +12,7 @@ import CanvasPinboard from './CanvasPinboard';
 import CanvasShare from './CanvasShare';
 import CanvasHandout from './CanvasHandout';
 import MomentCanvas from './MomentCanvas';
+import DetailsShell from './board/DetailsShell';
 import CanvasModelPicker, { CanvasModelRun } from './CanvasModelPicker';
 import { CanvasModelContext, modelChoiceField, useCanvasModel, useCanvasModelState } from './canvasModelContext';
 import { revealCanvasSource } from './canvasDom';
@@ -69,6 +70,7 @@ function CanvasWorkspace({ userId, orgId }) {
   const [saved, setSaved] = useState([]);
   const [savedLoading, setSavedLoading] = useState(true);
   const [opening, setOpening] = useState(null);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const { printing, print } = usePrintHandout();
   const pending = useRef(null);
   const passageRequest = useRef(null);
@@ -268,13 +270,28 @@ function CanvasWorkspace({ userId, orgId }) {
   const saveLabel = saveState === 'saving' ? 'Saving…' : canvasId && saveState === 'saved' ? 'Saved' : 'Save canvas';
   const branchFrom = step ? orderTree(steps).find((entry) => entry.step.id === step.id)?.branchFrom : null;
   const composeHint = !step ? '' : steps.some((s) => s.parentId === step.id) ? `Asking here starts a new branch from step ${stepNumber}.` : steps.length > 1 ? `Continues from step ${stepNumber}.` : '';
+  const showSavedTop = !passages.length && saved.length > 0;
+  const savedNote = synced ? 'Synced to your account on every device' : 'On this device · up to 10';
+  const savedItems = (afterOpen) => savedLoading ? <p>Loading your canvases…</p> : saved.length ? <div className="canvas-saved-grid">{saved.map((item) => <div key={item.id} className={item.id === canvasId ? 'canvas-saved-current' : ''}>
+    <button className="canvas-saved-open" aria-label={`${item.title} ${item.reference}`} disabled={opening === item.id} onClick={async () => { await open(item.id); afterOpen?.(); }}><strong>{item.title}</strong>
+      <span>{[item.reference, `${item.stepCount} ${item.stepCount === 1 ? 'step' : 'steps'}`, formatSaved(item.savedAt)].filter(Boolean).join(' · ')}</span>
+      {item.shared && <span className="canvas-shared-badge"><Share2 size={12} /> Shared</span>}</button>
+    <button className="canvas-delete" aria-label={`Delete ${item.title}`} onClick={() => remove(item)}><Trash2 size={16} /></button></div>)}</div>
+    : <p>Save a completed canvas to return to it later.</p>;
 
   return <div className="study-canvas" data-no-scripture>
     <header className="canvas-header">
       <div><span className="canvas-eyebrow"><Layers3 size={15} /> ADMIN PREVIEW</span><h1>Living Study Canvas</h1><p>Read the passages. Explore their connections. Follow your questions.</p></div>
-      <div className="canvas-save"><button className="btn-secondary" onClick={() => persist()} disabled={!canSave}>{saveLabel === 'Saved' ? <Check size={16} /> : <Save size={16} />} {saveLabel}</button>
-        {canvasId && <small>Every step, note and pin is saved{synced ? ' to your account' : ' on this device'}.</small>}</div>
+      <div className="canvas-save">
+        <div className="canvas-save__buttons">
+          <button type="button" className="btn-secondary" aria-haspopup="dialog" aria-expanded={libraryOpen} onClick={() => setLibraryOpen(true)}><Library size={16} /> Saved canvases{saved.length ? ` (${saved.length})` : ''}</button>
+          <button className="btn-secondary" onClick={() => persist()} disabled={!canSave}>{saveLabel === 'Saved' ? <Check size={16} /> : <Save size={16} />} {saveLabel}</button>
+        </div>
+        {canvasId && <small>Every step, note and pin is saved{synced ? ' to your account' : ' on this device'}.</small>}
+      </div>
     </header>
+
+    {showSavedTop && <section className="canvas-saved canvas-saved--top"><h2>Saved canvases <span>{savedNote}</span></h2>{savedItems()}</section>}
 
     <form className="canvas-start" onSubmit={start}>
       <div><label htmlFor="canvas-reference">Passage</label><input id="canvas-reference" value={reference} maxLength={100} onChange={(event) => setReference(event.target.value)} placeholder="Mark 2:1–12" required /><small>One chapter or a verse range within it · Berean Standard Bible · add more passages once it opens</small></div>
@@ -314,13 +331,11 @@ function CanvasWorkspace({ userId, orgId }) {
     <CanvasPinboard steps={steps} pins={pins} busy={busy} onUnpin={togglePin} onContrast={contrast} onOpenStep={openStep} />
     {steps.length > 0 && <CanvasShare key={canvasId || 'unsaved'} canvas={canvas} synced={synced} saved={Boolean(canvasId)} share={share} onShareChange={changeSharing} onPrint={print} />}
 
-    <section className="canvas-saved"><h2>Saved canvases <span>{synced ? 'Synced to your account on every device' : 'On this device · up to 10'}</span></h2>
-      {savedLoading ? <p>Loading your canvases…</p> : saved.length ? <div className="canvas-saved-grid">{saved.map((item) => <div key={item.id} className={item.id === canvasId ? 'canvas-saved-current' : ''}>
-        <button className="canvas-saved-open" aria-label={`${item.title} ${item.reference}`} disabled={opening === item.id} onClick={() => open(item.id)}><strong>{item.title}</strong>
-          <span>{[item.reference, `${item.stepCount} ${item.stepCount === 1 ? 'step' : 'steps'}`, formatSaved(item.savedAt)].filter(Boolean).join(' · ')}</span>
-          {item.shared && <span className="canvas-shared-badge"><Share2 size={12} /> Shared</span>}</button>
-        <button className="canvas-delete" aria-label={`Delete ${item.title}`} onClick={() => remove(item)}><Trash2 size={16} /></button></div>)}</div>
-        : <p>Save a completed canvas to return to it later.</p>}</section>
+    {!showSavedTop && <section className="canvas-saved"><h2>Saved canvases <span>{savedNote}</span></h2>{savedItems()}</section>}
+
+    {libraryOpen && <DetailsShell title="Saved canvases" onClose={() => setLibraryOpen(false)}>
+      <div className="canvas-saved canvas-saved--drawer"><p className="canvas-saved__note">{savedNote}</p>{savedItems(() => setLibraryOpen(false))}</div>
+    </DetailsShell>}
 
     {printing && steps.length > 0 && <CanvasHandout canvas={canvas} />}
   </div>;

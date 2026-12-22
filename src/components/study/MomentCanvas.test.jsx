@@ -564,3 +564,19 @@ describe('a canvas opens full window', () => {
     expect(screen.getAllByText(/Could not save a copy/)).toHaveLength(1); // ...and not also on the page behind it
   });
 });
+
+describe('top-level canvas access without scrolling', () => {
+  it('surfaces a top Browse canvases drawer trigger and prioritizes the library layout when canvases exist', async () => {
+    saveMoment.mockImplementation((...args) => vi.importActual('../../lib/studyCanvas').then((m) => m.saveMoment(...args)));
+    const first = createMoment('Quiet morning walk.');
+    await saveMoment('member-one', 'org', first, null);
+    mount();
+    const trigger = await screen.findByRole('button', { name: /Browse canvases \(1\)/ });
+    expect(document.querySelector('.moment-layout')).toHaveClass('moment-layout--has-saved');
+    fireEvent.click(trigger);
+    const drawer = screen.getByRole('complementary', { name: 'Browse canvases' });
+    fireEvent.click(within(drawer).getByRole('button', { name: /Quiet morning walk/ }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Canvas title' })).toHaveValue('Quiet morning walk.'));
+    expect(screen.queryByRole('complementary', { name: 'Browse canvases' })).not.toBeInTheDocument();
+  });
+});

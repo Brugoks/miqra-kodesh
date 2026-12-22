@@ -132,7 +132,7 @@ html.lc-fullscreen-lock,body.lc-fullscreen-lock{overflow:hidden;overscroll-behav
 .lc-details__bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--border-subtle)}.lc-details__bar h2{margin:0;font-size:1.05rem}
 .lc-details__body{flex:1;min-height:0;overflow:auto;padding:16px}.lc-details__body h3{margin:22px 0 8px;font-size:.88rem}.lc-details__body h4{margin:16px 0 6px;font-size:.82rem}
 .lc-details__actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:18px 0}
-.lc-workspace>.lc-details{position:fixed;top:0;right:0;bottom:0;z-index:210;width:min(440px,100vw);box-shadow:var(--shadow-lg)}
+.lc-workspace>.lc-details,.moment-workspace>.lc-details,.study-canvas>.lc-details{position:fixed;top:0;right:0;bottom:0;z-index:210;width:min(440px,100vw);box-shadow:var(--shadow-lg)}
 .lc-details .moment-composer,.lc-details .moment-related{margin:18px 0 0;padding:18px;border-radius:14px}
 .lc-details .moment-composer--panel{margin:0;padding:0;border:0;background:transparent}.lc-details .moment-composer--panel h2{font-size:1rem;margin:0 0 8px}
 .lc-details textarea{max-height:320px}
@@ -173,7 +173,7 @@ html.lc-fullscreen-lock,body.lc-fullscreen-lock{overflow:hidden;overscroll-behav
   .lc-toolbar__group--create .lc-tool>span{font-size:.76rem}
   .lc-board .lc-details{position:absolute;left:0;right:0;bottom:0;z-index:30;max-height:72%;border-left:0;border-top:1px solid var(--border-color);border-radius:18px 18px 0 0;box-shadow:var(--shadow-lg)}
   .lc-menu{top:auto;bottom:calc(100% + 6px)}
-  .lc-workspace>.lc-details{width:100vw}
+  .lc-workspace>.lc-details,.moment-workspace>.lc-details,.study-canvas>.lc-details{width:100vw}
   .lc-bar__views{order:5}
 }
 @media(pointer:coarse){

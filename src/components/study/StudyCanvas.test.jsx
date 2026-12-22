@@ -211,4 +211,15 @@ describe('Living Study Canvas', () => {
     localStorage.setItem('miqra_canvas_v1:admin-one:org-one', '{bad json');
     expect(readCanvases('admin-one', 'org-one')).toEqual([]);
   });
+  it('surfaces saved canvases at the top before starting and via the header drawer during an active study', async () => {
+    await saveCanvas('admin-one', 'org-one', { id: 'saved-one', title: 'A saved study', passages: [workspace], steps: [{ id: 's1', parentId: null, focus: 'Explain', explanation: explanation() }], pins: [] });
+    mount();
+    const trigger = await screen.findByRole('button', { name: 'Saved canvases (1)' });
+    expect(document.querySelector('.canvas-saved--top')).not.toBeNull();
+    fireEvent.click(trigger);
+    const drawer = screen.getByRole('complementary', { name: 'Saved canvases' });
+    fireEvent.click(within(drawer).getByRole('button', { name: /A saved study Mark/ }));
+    expect(await screen.findByText('Opened saved canvas.')).toBeInTheDocument();
+    expect(screen.queryByRole('complementary', { name: 'Saved canvases' })).not.toBeInTheDocument();
+  });
 });

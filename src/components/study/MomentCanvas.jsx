@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Heart, LockKeyhole, Sprout } from 'lucide-react';
+import { Check, Heart, Library, LockKeyhole, Sprout } from 'lucide-react';
 import { CanvasSaveError, deleteCanvas, isCanvasSyncAvailable, listCanvases, loadCanvas, saveMoment } from '../../lib/studyCanvas';
 import { createMoment, isRevisitDue, JOURNEY_TEXT_MAX } from '../../lib/canvasJourney';
 import { rememberFeeling, withFeelingStem } from '../../lib/canvasFeelings';
@@ -10,6 +10,7 @@ import { applyBoardOverrideFromUrl, boardEnabled, hideBoard } from '../../lib/ca
 import useMomentDraft from './useMomentDraft';
 import FeelingPicker, { CareNote } from './FeelingPicker';
 import CanvasWorkspace from './board/CanvasWorkspace';
+import DetailsShell from './board/DetailsShell';
 import { readFullscreenPreference } from './board/fullscreenPreference';
 import { recoveryJournal } from './board/useCanvasAutosave';
 import './MomentCanvas.css';
@@ -80,6 +81,7 @@ export default function MomentCanvas({ userId, orgId, initialCanvasId = null }) 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState('all');
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [covered, setCovered] = useState(false); // the open canvas is full window, over this page's own messages
   const [boardOn] = useState(() => { applyBoardOverrideFromUrl(); return boardEnabled(); });
   const operation = useRef(false);
@@ -108,6 +110,7 @@ export default function MomentCanvas({ userId, orgId, initialCanvasId = null }) 
   }, [userId, orgId, initialCanvasId, boardOn]);
 
   const show = (canvas, recovery = null) => {
+    setLibraryOpen(false);
     setOpen((current) => ({ canvas: boardOn ? canvas : hideBoard(canvas), recovery, instance: (current?.instance ?? 0) + 1 }));
     // A canvas that opens full window is a dialog and focuses itself; otherwise focus goes to the page heading.
     if (!(boardOn && readFullscreenPreference(userId))) setTimeout(() => heading.current?.focus(), 0);
@@ -226,10 +229,18 @@ export default function MomentCanvas({ userId, orgId, initialCanvasId = null }) 
   const libraryNote = synced ? 'Private to your account, across devices.' : 'On this device · up to 10 canvases.';
 
   return <div className={`moment-workspace${current ? ' moment-workspace--open' : ''}`} data-no-scripture>
-    <div className={current ? 'moment-intro visually-hidden' : 'moment-intro'}><h1 tabIndex={-1} ref={heading}>Living Canvas</h1>{!current && <p>Keep a glimpse. Arrange your thoughts. Return to see what is growing.</p>}
-      {!current && saved.length > 0 && <button className="canvas-link moment-library-shortcut" onClick={() => libraryHeading.current?.focus()}>Return to your canvases{dueCount ? ` · ${dueCount} to revisit` : ` (${saved.length})`}</button>}
+    <div className={current ? 'moment-intro visually-hidden' : 'moment-intro'}>
+      <div className="moment-intro__copy">
+        <h1 tabIndex={-1} ref={heading}>Living Canvas</h1>
+        {!current && <p>Keep a glimpse. Arrange your thoughts. Return to see what is growing.</p>}
+      </div>
+      {!current && saved.length > 0 && (
+        <button type="button" className="btn-secondary moment-library-trigger" aria-haspopup="dialog" aria-expanded={libraryOpen} onClick={() => setLibraryOpen(true)}>
+          <Library size={16} />
+          <span>Browse canvases ({saved.length}){dueCount ? ` · ${dueCount} to revisit` : ''}</span>
+        </button>
+      )}
     </div>
-    {!current && <div className="moment-guide" aria-label="Your canvas journey"><span><b>1</b> Capture a glimpse</span><span><b>2</b> Arrange your thoughts</span><span><b>3</b> Return & deepen</span></div>}
     {!covered && error && <div role="alert" className="canvas-error">{error}</div>}
     {!covered && notice && <p role="status" className="canvas-notice">{notice}</p>}
     {current
@@ -239,12 +250,20 @@ export default function MomentCanvas({ userId, orgId, initialCanvasId = null }) 
           onDelete={remove} onReload={() => openCanvas(current.id)} onSaveCopy={saveCopy} onSaved={onSaved} pageMessage={{ error, notice }} onCover={setCovered}
           library={(close) => <div className="moment-library moment-library--drawer"><p className="moment-hint">{libraryNote}</p>{libraryList(close)}</div>} />
       </section>
-      : <div className="moment-layout"><section className="moment-main" aria-label="Personal canvas" aria-busy={busy}>
+      : <div className={`moment-layout${saved.length > 0 ? ' moment-layout--has-saved' : ''}`}><section className="moment-main" aria-label="Personal canvas" aria-busy={busy}>
+        <div className="moment-guide" aria-label="Your canvas journey"><span><b>1</b> Capture a glimpse</span><span><b>2</b> Arrange your thoughts</span><span><b>3</b> Return & deepen</span></div>
         <CaptureMoment userId={userId} busy={busy} onCapture={capture} />
       </section><aside className="moment-library" aria-label="Your canvases">
-        <h2 tabIndex={-1} ref={libraryHeading}><Heart size={18} /> Your canvases</h2><p className="moment-hint">{libraryNote}</p>
+        <div className="moment-library__head">
+          <h2 tabIndex={-1} ref={libraryHeading}><Heart size={18} /> Your canvases{saved.length > 0 && <span className="moment-library__count">{saved.length}</span>}</h2>
+          {saved.length > 0 && <button type="button" className="canvas-link moment-new-shortcut" onClick={() => document.getElementById('moment-text')?.focus()}>+ New glimpse</button>}
+        </div>
+        <p className="moment-hint">{libraryNote}</p>
         {libraryList()}
         <div className="moment-library-note"><Sprout size={20} /><p>A question still open. A difficult season. A small step forward. They all belong here.</p></div>
       </aside></div>}
+    {!current && libraryOpen && <DetailsShell title="Browse canvases" onClose={() => setLibraryOpen(false)}>
+      <div className="moment-library moment-library--drawer"><p className="moment-hint">{libraryNote}</p>{libraryList(() => setLibraryOpen(false))}</div>
+    </DetailsShell>}
   </div>;
 }
